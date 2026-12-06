@@ -18,7 +18,7 @@ index.html
 npx serve .
 ```
 
-也可以开启 GitHub Pages 在线玩：仓库 **Settings → Pages → Source: Deploy from a branch → `main` / `/ (root)`**。
+**在线试玩**：<https://lankiyang.github.io/deep-rock-web/>（GitHub Pages，首屏需下载约 730 KB 的单文件，之后完全离线）
 
 ## 操作
 
