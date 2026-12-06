@@ -57,6 +57,12 @@ npx serve .
 **成长**：任务结算获得金币与经验，空间站里有 25 项升级可买；存档写在 `localStorage`，随时关掉浏览器也不丢。
 
 <p align="center">
+  <img src="docs/screenshots/mission-terminal.png" width="32%" />
+  <img src="docs/screenshots/extraction.png" width="32%" />
+  <img src="docs/screenshots/results.png" width="32%" />
+</p>
+
+<p align="center">
   <img src="docs/screenshots/cave.png" width="49%" />
   <img src="docs/screenshots/enemy.png" width="49%" />
 </p>
