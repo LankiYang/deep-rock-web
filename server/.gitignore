@@ -1,0 +1,11 @@
+# 运行产物
+data/
+*.sqlite
+*.sqlite-shm
+*.sqlite-wal
+
+# 依赖
+node_modules/
+
+# 日志
+*.log

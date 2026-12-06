@@ -1,0 +1,16 @@
+{
+  "name": "drg-web-server",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "description": "深岩银河网页版后端：分层架构 + 端口适配器，支持多实例水平扩展",
+  "engines": {
+    "node": ">=22.5.0"
+  },
+  "scripts": {
+    "start": "node src/index.js",
+    "dev": "node --watch src/index.js",
+    "test": "node --test \"test/**/*.test.js\"",
+    "migrate": "node src/cli/migrate.js"
+  }
+}

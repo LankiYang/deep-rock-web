@@ -1,0 +1,30 @@
+{
+  "name": "deep-rock-web",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "description": "深岩银河网页版：单文件、可破坏地形的第一人称挖矿射击游戏",
+  "scripts": {
+    "build": "node build.mjs",
+    "build:dev": "node build.mjs --dev",
+    "shot": "node tools/shot.mjs",
+    "test": "npm --prefix server test"
+  },
+  "keywords": [
+    "game",
+    "webgl",
+    "three",
+    "marching-cubes",
+    "voxel",
+    "deep-rock-galactic"
+  ],
+  "author": "Lanki Yang",
+  "license": "MIT",
+  "dependencies": {
+    "three": "^0.160.0"
+  },
+  "devDependencies": {
+    "esbuild": "^0.28.2",
+    "playwright-core": "^1.65.2"
+  }
+}
