@@ -24,34 +24,766 @@ const COFF = [
 // 角点索引 → cubeindex 位
 const CBIT = [1, 2, 8, 4, 16, 32, 128, 64];
 
-// 顶点色 + 自发光（aGlow）材质：地形、敌人、道具共用
+// 全局共享着色器 uniform（时间 / 3D 声呐扫描波 / 群系索引 / 群系边缘光色）
+export const TERRAIN_UNIFORMS = {
+  uTime: { value: 0 },
+  uScanOrigin: { value: new THREE.Vector3() },
+  uScanRadius: { value: -10 },
+  uScanStrength: { value: 0 },
+  uBiome: { value: 0 },
+  uRimColor: { value: new THREE.Color(0x7fb4dc) },
+};
+
+const NOISE_GLSL = `
+float drgHash(vec3 p){ p = fract(p * 0.3183099 + 0.1); p *= 17.0; return fract(p.x * p.y * p.z * (p.x + p.y + p.z)); }
+float drgNoise(vec3 x){
+  vec3 i = floor(x); vec3 f = fract(x); f = f * f * (3.0 - 2.0 * f);
+  return mix(
+    mix(mix(drgHash(i), drgHash(i + vec3(1.0, 0.0, 0.0)), f.x), mix(drgHash(i + vec3(0.0, 1.0, 0.0)), drgHash(i + vec3(1.0, 1.0, 0.0)), f.x), f.y),
+    mix(mix(drgHash(i + vec3(0.0, 0.0, 1.0)), drgHash(i + vec3(1.0, 0.0, 1.0)), f.x), mix(drgHash(i + vec3(0.0, 1.0, 1.0)), drgHash(i + vec3(1.0, 1.0, 1.0)), f.x), f.y),
+    f.z
+  );
+}
+float drgTerrainH(vec3 p, float isOre, float isPlat, float isGold){
+  // 尖锐凿刻层理与棱面裂纹（避免圆润水波噪点，呈现 DRG 标志性硬朗低多边形凿面）
+  float strata = sin(p.y * 2.1 + sin(p.x * 0.22 + p.z * 0.2) * 1.9) * 0.28;
+  float chiseled = abs(drgNoise(p * 2.4) * 2.0 - 1.0) * 0.45 + abs(drgNoise(p * 6.8) * 2.0 - 1.0) * 0.16;
+  float rockH = chiseled + strata;
+  float oreH = abs(drgNoise(p * 5.6) * 2.0 - 1.0) * 0.78 + drgNoise(p * 11.5) * 0.18;
+  float platH = drgNoise(p * 5.2) * 0.55;
+  // 纯金矿脉保留清晰硬朗的锻打金属棱面，仅做细腻锤纹凹凸（绝不糊成云雾斑）
+  float goldH = drgNoise(p * 8.5) * 0.42 + abs(drgNoise(p * 19.0) * 2.0 - 1.0) * 0.14;
+  return mix(mix(mix(rockH, platH, isPlat), oreH, isOre), goldH, isGold);
+}
+`;
+
+// 多模式 UE4 风格 PBR 材质：terrain（3D 程序法线凹凸 + 群系表层 + 金属/晶簇矿脉 + 声呐波）/ metal（8合1工业PBR）/ crystal（真半透明折射反光水晶）/ flora（植物真菌次表面透光SSS + 露水蜡质反光 + 活体呼吸微摆）/ organic（几丁质甲壳 + 湿润脉冲肉囊）
 export function makeGlowMaterial(params = {}) {
-  const { lightScale = 1, glowScale = 1, ...rest } = params;
+  const { lightScale = 1, glowScale = 1, grainScale = 1, terrain = false, mode = terrain ? 'terrain' : 'prop', ...rest } = params;
+  const isTerrain = mode === 'terrain';
+  const isMetal = mode === 'metal';
+  const isCrystal = mode === 'crystal';
+  const isFlora = mode === 'flora';
+  const isOrganic = mode === 'organic';
   const m = new THREE.MeshStandardMaterial({
     vertexColors: true,
-    flatShading: true,
-    roughness: 0.7,
-    metalness: 0.1,
+    flatShading: !isFlora,
+    side: isFlora ? THREE.DoubleSide : THREE.FrontSide,
+    roughness: isCrystal ? 0.06 : isFlora ? 0.46 : 0.7,
+    metalness: isCrystal ? 0.06 : isFlora ? 0.04 : 0.1,
+    envMapIntensity: isTerrain ? 0.78 : isCrystal ? 1.85 : isFlora ? 1.25 : 0.9,
+    transparent: isCrystal,
+    depthWrite: true,
     ...rest,
   });
+  m.customProgramCacheKey = () => `drg_${mode}_${lightScale}_${glowScale}_${grainScale}`;
   m.onBeforeCompile = (shader) => {
     shader.uniforms.uLightScale = { value: lightScale };
     shader.uniforms.uGlowScale = { value: glowScale };
+    shader.uniforms.uGrainScale = { value: grainScale };
+    shader.uniforms.uTime = TERRAIN_UNIFORMS.uTime;
+    shader.uniforms.uBiome = TERRAIN_UNIFORMS.uBiome;
+    shader.uniforms.uRimColor = TERRAIN_UNIFORMS.uRimColor;
+    if (isTerrain) {
+      shader.uniforms.uScanOrigin = TERRAIN_UNIFORMS.uScanOrigin;
+      shader.uniforms.uScanRadius = TERRAIN_UNIFORMS.uScanRadius;
+      shader.uniforms.uScanStrength = TERRAIN_UNIFORMS.uScanStrength;
+    }
+
+    const needWorldPos = isTerrain || isMetal || isCrystal || isFlora;
+    const vertCommon =
+      '#include <common>\nattribute float aGlow;\nvarying float vGlow;\nvarying vec3 vLocalPos;\n' +
+      (isFlora ? 'uniform float uTime;\n' : '') +
+      (needWorldPos ? 'varying vec3 vWorldPos;\n' : '') +
+      (isTerrain
+        ? 'attribute vec2 aMat;\nvarying vec2 vMat;\n'
+        : 'attribute vec2 aSurf;\nvarying vec2 vSurf;\n');
+    const floraSway = isFlora
+      ? `vec4 drgBaseWP = vec4(0.0, 0.0, 0.0, 1.0);
+#ifdef USE_INSTANCING
+  drgBaseWP = instanceMatrix * drgBaseWP;
+#endif
+vec3 drgRootW = (modelMatrix * drgBaseWP).xyz;
+float drgHMask = max(smoothstep(0.10, 1.45, transformed.y), smoothstep(-0.12, -1.65, transformed.y));
+float drgPh = uTime * 1.45 + drgRootW.x * 0.55 + drgRootW.z * 0.45 + transformed.y * 1.6;
+transformed.x += sin(drgPh) * 0.028 * drgHMask;
+transformed.z += cos(drgPh * 0.83 + 1.1) * 0.022 * drgHMask;\n`
+      : '';
+    const vertBegin =
+      '#include <begin_vertex>\n' +
+      floraSway +
+      'vGlow = aGlow;\nvLocalPos = transformed;\n' +
+      (needWorldPos
+        ? 'vec4 drgWP = vec4(transformed, 1.0);\n#ifdef USE_INSTANCING\n  drgWP = instanceMatrix * drgWP;\n#endif\nvWorldPos = (modelMatrix * drgWP).xyz;\n'
+        : '') +
+      (isTerrain ? 'vMat = aMat;\n' : 'vSurf = aSurf;\n');
+
     shader.vertexShader = shader.vertexShader
-      .replace('#include <common>', '#include <common>\nattribute float aGlow;\nvarying float vGlow;')
-      .replace('#include <begin_vertex>', '#include <begin_vertex>\nvGlow = aGlow;');
+      .replace('#include <common>', vertCommon)
+      .replace('#include <begin_vertex>', vertBegin);
+
+    const fragHeader =
+      '#include <common>\nvarying float vGlow;\nvarying vec3 vLocalPos;\n' +
+      (needWorldPos ? 'varying vec3 vWorldPos;\n' : '') +
+      'uniform float uLightScale;\nuniform float uGlowScale;\nuniform float uGrainScale;\nuniform float uTime;\nuniform float uBiome;\nuniform vec3 uRimColor;\n' +
+      (isTerrain
+        ? 'varying vec2 vMat;\nuniform vec3 uScanOrigin;\nuniform float uScanRadius;\nuniform float uScanStrength;\n'
+        : 'varying vec2 vSurf;\n') +
+      NOISE_GLSL;
+
+    let colorChunk = '#include <color_fragment>\n';
+    let roughChunk = '#include <roughnessmap_fragment>\n';
+    let metalChunk = '#include <metalnessmap_fragment>\n';
+    let normChunk = '#include <normal_fragment_maps>\n';
+    let lightsMapChunk = '#include <lights_fragment_maps>\n';
+    let opaqueChunk = '';
+
+    if (isTerrain) {
+      colorChunk += `
+        vec3 drgWCross = cross(dFdx(vWorldPos), dFdy(vWorldPos));
+        vec3 drgWNorm = length(drgWCross) > 1e-6 ? normalize(drgWCross) : vec3(0.0, 1.0, 0.0);
+        if (!gl_FrontFacing) drgWNorm = -drgWNorm;
+        float drgUp = clamp(drgWNorm.y, 0.0, 1.0);
+        float drgIsMetalOre = smoothstep(0.35, 0.72, vMat.y);
+        float drgIsMagnite = drgIsMetalOre * smoothstep(0.28, 0.14, vColor.g / max(vColor.r, 0.01));
+        float drgIsGold = drgIsMetalOre * (1.0 - drgIsMagnite);
+        float drgIsPlat = smoothstep(0.35, 0.72, vMat.x) * smoothstep(0.04, 0.12, vGlow) * (1.0 - drgIsMetalOre);
+        float drgIsDirt = smoothstep(0.35, 0.72, vMat.x) * (1.0 - smoothstep(0.04, 0.12, vGlow)) * (1.0 - drgIsMetalOre);
+        float drgIsOre = smoothstep(0.14, 0.28, vGlow) * (1.0 - smoothstep(0.45, 0.75, vMat.x)) * (1.0 - drgIsMetalOre);
+        float drgIsRock = clamp(1.0 - drgIsOre - drgIsMetalOre - drgIsPlat - drgIsDirt, 0.0, 1.0);
+
+        float drgStrata = sin(vWorldPos.y * 2.15 + sin(vWorldPos.x * 0.22 + vWorldPos.z * 0.2) * 2.0 + drgNoise(vWorldPos * 0.4) * 1.2) * 0.5 + 0.5;
+        float drgStrataFine = sin(vWorldPos.y * 7.2 + drgNoise(vWorldPos * 1.1) * 2.1) * 0.5 + 0.5;
+        float drgGrain = drgNoise(vWorldPos * 2.2) * 0.65 + drgNoise(vWorldPos * 6.4) * 0.35;
+        float drgRidge = abs(drgNoise(vWorldPos * 1.55 + vec3(0.0, drgStrata * 0.35, 0.0)) * 2.0 - 1.0);
+        float drgCrevice = 1.0 - smoothstep(0.0, 0.14, drgRidge);
+
+        // 干净硬朗的岩石地质层理与棱面凿刻明暗（增强深裂缝阴影，矿脉微晶仅在矿脉分支计算以保持高帧率）
+        float drgRockShade = 0.76 + 0.25 * drgStrata + (drgGrain - 0.5) * 0.19 - drgCrevice * 0.20;
+        diffuseColor.rgb *= mix(1.0, drgRockShade, drgIsRock);
+
+        // 群系专属真实地貌表层
+        float drgSnowMask = 0.0;
+        float drgMossMask = 0.0;
+        float drgMagmaCrack = 0.0;
+        float drgCrystalVein = 0.0;
+        float drgSaltSpark = 0.0;
+        float drgDampMask = 0.0;
+        if (uBiome < 0.5) {
+          // 晶簇洞穴：冷峻深蓝板岩层理 + 精细石英微裂晶脉（克制宽度，突出3D通透晶簇主体）
+          float slateBand = smoothstep(0.60, 0.90, drgStrata);
+          diffuseColor.rgb = mix(diffuseColor.rgb, diffuseColor.rgb * vec3(1.16, 1.24, 1.36), slateBand * drgIsRock * 0.52);
+          float qCrack = abs(drgNoise(vWorldPos * 0.76 + vec3(3.1, drgStrata * 0.4, -2.7)) * 2.0 - 1.0);
+          float qPatch = smoothstep(0.62, 0.88, drgNoise(vWorldPos * 0.18 - 4.2));
+          drgCrystalVein = smoothstep(0.042, 0.008, qCrack) * qPatch * drgIsRock;
+          diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.36, 0.76, 0.98), drgCrystalVein * 0.65);
+        } else if (uBiome < 1.5) {
+          // 菌沼：朝上岩面覆盖深润绒感森林苔藓 + 陡壁潮湿反光水渍与腐殖暗纹
+          drgMossMask = smoothstep(0.50, 0.82, drgUp) * smoothstep(0.30, 0.70, drgNoise(vWorldPos * 0.56)) * drgIsRock;
+          vec3 mossCol = mix(vec3(0.11, 0.27, 0.09), vec3(0.21, 0.42, 0.15), drgGrain);
+          diffuseColor.rgb = mix(diffuseColor.rgb, mossCol, drgMossMask * 0.86);
+          drgDampMask = (1.0 - drgUp) * smoothstep(0.46, 0.80, drgNoise(vWorldPos * vec3(0.7, 0.24, 0.7))) * drgIsRock;
+          diffuseColor.rgb = mix(diffuseColor.rgb, diffuseColor.rgb * vec3(0.72, 0.82, 0.70), drgDampMask * 0.45);
+        } else if (uBiome < 2.5) {
+          // 熔火核心：焦黑玄武岩 + 锋利炽热熔岩裂脉（白黄高温裂芯 + 焦黑岩壳边缘） + 顶部微灰火山烬层
+          diffuseColor.rgb *= mix(1.0, 0.68, drgIsRock);
+          float ashCap = smoothstep(0.68, 0.92, drgUp) * smoothstep(0.42, 0.76, drgNoise(vWorldPos * 0.38 + 2.1)) * drgIsRock;
+          diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.20, 0.16, 0.16), ashCap * 0.40);
+          float crackDist = abs(drgNoise(vWorldPos * 0.62 + vec3(drgGrain * 0.24, drgStrata * 0.35, -drgGrain * 0.22)) * 2.0 - 1.0);
+          float crackPatch = smoothstep(0.40, 0.76, drgNoise(vWorldPos * 0.16 + 7.3));
+          drgMagmaCrack = smoothstep(0.068, 0.008, crackDist) * crackPatch * (0.36 + 0.64 * smoothstep(0.14, 0.78, drgUp)) * drgIsRock;
+          diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.06, 0.028, 0.016), smoothstep(0.15, 0.04, crackDist) * crackPatch * drgIsRock * 0.84);
+        } else if (uBiome < 3.5) {
+          // 盐坑：风化沉积红陶峡谷 + 局部天然盐霜脉（打破死板水平斑马条纹） + 岩盐微晶闪点
+          float saltErode = smoothstep(0.26, 0.74, drgNoise(vWorldPos * 0.21 + vec3(5.2, 0.9, -3.4)));
+          float roseBand = smoothstep(0.46, 0.78, drgStrata + (drgGrain - 0.5) * 0.25) * 0.42;
+          float chalkBand = smoothstep(0.79, 0.96, drgStrataFine + (drgGrain - 0.5) * 0.32) * saltErode * 0.48;
+          vec3 roseClay = vec3(0.68, 0.36, 0.30);
+          vec3 saltCrust = vec3(0.88, 0.76, 0.70);
+          diffuseColor.rgb = mix(diffuseColor.rgb, roseClay * (0.88 + 0.16 * drgGrain), roseBand * drgIsRock);
+          diffuseColor.rgb = mix(diffuseColor.rgb, saltCrust * (0.90 + 0.12 * drgGrain), chalkBand * drgIsRock);
+          drgSaltSpark = smoothstep(0.82, 0.96, drgNoise(vWorldPos * 12.5)) * (0.35 + 0.65 * chalkBand) * drgIsRock;
+          diffuseColor.rgb += vec3(0.24, 0.20, 0.18) * drgSaltSpark;
+        } else {
+          // 冰封岩层：朝上洞底覆盖微带冰蓝暗调的立体积雪，陡壁为高反光通透深钴蓝坚冰
+          drgSnowMask = smoothstep(0.54, 0.82, drgUp) * smoothstep(0.22, 0.52, drgNoise(vWorldPos * 0.42) + 0.28) * drgIsRock;
+          float iceFracture = 1.0 - smoothstep(0.0, 0.22, abs(drgNoise(vWorldPos * vec3(0.44, 0.28, 0.44) + vec3(0.0, drgStrata * 0.3, 0.0)) * 2.0 - 1.0));
+          float icePatch = smoothstep(0.35, 0.78, drgNoise(vWorldPos * 0.19 - 3.1));
+          diffuseColor.rgb = mix(diffuseColor.rgb * vec3(0.76, 0.88, 1.02), vec3(0.42, 0.80, 1.0), iceFracture * icePatch * (1.0 - drgSnowMask) * drgIsRock * 0.62);
+          vec3 snowCol = mix(vec3(0.66, 0.79, 0.92), vec3(0.84, 0.92, 0.99), 0.38 + 0.42 * drgGrain + 0.20 * drgStrata);
+          diffuseColor.rgb = mix(diffuseColor.rgb, snowCol, drgSnowMask * 0.92);
+        }
+
+        // 工程奶酪平台多孔泡沫 / 压实土粗砾土块 / 矿脉锋利结晶切面
+        if (drgIsPlat > 0.05) {
+          float pore = smoothstep(0.26, 0.64, drgNoise(vWorldPos * 5.2));
+          float subPore = smoothstep(0.40, 0.72, drgNoise(vWorldPos * 12.0));
+          diffuseColor.rgb *= mix(1.0, 0.72 + 0.24 * pore + 0.12 * subPore, drgIsPlat);
+        }
+        if (drgIsDirt > 0.05) {
+          float clods = drgNoise(vWorldPos * 3.2);
+          float pebbles = drgNoise(vWorldPos * 9.5);
+          float gravelSpeck = smoothstep(0.72, 0.92, pebbles);
+          diffuseColor.rgb *= mix(1.0, 0.70 + 0.26 * clods + 0.24 * pebbles, drgIsDirt);
+          diffuseColor.rgb += vec3(0.11, 0.08, 0.05) * gravelSpeck * drgIsDirt;
+        }
+        float drgOreFacet = 0.5;
+        float drgOreInner = 0.0;
+        vec3 drgWView = normalize(cameraPosition - vWorldPos);
+        if (drgIsOre > 0.05) {
+          // 晶矿脉（硝晶/墨晶/红糖晶/翠矿/紫珍珠/黄玉/苦晶/耀晶脉岩）：深润宝石内吸收 + Snell 折射晶裂（告别发白肥皂斑！）
+          vec3 oreRefr = refract(-drgWView, drgWNorm, 0.65);
+          drgOreFacet = smoothstep(0.10, 0.78, abs(drgNoise(vWorldPos * 4.8) * 2.0 - 1.0));
+          drgOreInner = pow(clamp(drgNoise((vWorldPos + oreRefr * 0.20) * 6.2), 0.0, 1.0), 2.1);
+          vec3 jewelBase = pow(max(diffuseColor.rgb, vec3(0.015)), vec3(1.36)) * (0.42 + 0.44 * drgOreFacet);
+          diffuseColor.rgb = mix(diffuseColor.rgb, jewelBase, drgIsOre);
+        }
+        float drgGoldFacet = 0.5;
+        if (drgIsMetalOre > 0.02) {
+          // 24K 纯金 & 锻铜赤铁矿脉：高纯度金属反射 + 锻打微锤纹 + 深古铜/黑铁凹缝对比
+          float goldHammer = drgNoise(vWorldPos * 7.0);
+          float goldMicro = drgNoise(vWorldPos * 20.0);
+          float goldCavity = smoothstep(0.05, 0.56, abs(drgNoise(vWorldPos * 3.2) * 2.0 - 1.0));
+          drgGoldFacet = clamp(goldCavity * 0.65 + goldHammer * 0.35, 0.0, 1.0);
+          vec3 goldF0 = mix(vec3(0.76, 0.35, 0.028), vec3(1.00, 0.60, 0.088), 0.45 + 0.36 * goldHammer + 0.19 * goldMicro);
+          goldF0 *= (0.58 + 0.46 * goldCavity);
+          // 赤铁（Magnite）：深黑铁矿母质 + 炽热锻造赤铜高光金属脉
+          vec3 magF0 = mix(vec3(0.18, 0.08, 0.055), vec3(0.95, 0.34, 0.065), smoothstep(0.18, 0.82, drgGoldFacet));
+          magF0 *= (0.62 + 0.44 * goldMicro);
+          vec3 metalF0 = mix(goldF0, magF0, drgIsMagnite);
+          diffuseColor.rgb = mix(diffuseColor.rgb, metalF0, drgIsMetalOre);
+        }
+      `;
+
+      roughChunk += `
+        float drgRough = 0.86 - drgGrain * 0.14;
+        if (uBiome < 0.5) drgRough = mix(0.70 - drgGrain * 0.16, 0.14, drgCrystalVein);         // 晶簇板岩冷光 + 石英晶脉镜面
+        else if (uBiome < 1.5) drgRough = mix(mix(0.58, 0.28, drgDampMask), 0.88, drgMossMask); // 菌沼湿壁反光，苔藓柔绒
+        else if (uBiome < 2.5) drgRough = 0.56 - drgGrain * 0.16;                               // 玄武岩半光泽
+        else if (uBiome < 3.5) drgRough = mix(0.84 - drgGrain * 0.12, 0.16, drgSaltSpark);      // 盐坑陶土哑光 + 盐晶闪点
+        else if (uBiome > 3.5) drgRough = mix(0.11, 0.82, drgSnowMask);                         // 坚冰镜面冰光，积雪柔哑
+        drgRough = mix(drgRough, 0.88, drgIsPlat + drgIsDirt);
+        drgRough = mix(drgRough, mix(0.18, 0.06, drgOreFacet), drgIsOre);                       // 晶矿：玻璃级锐利反光晶面 0.06~0.18
+        drgRough = mix(drgRough, mix(0.28, 0.12, drgGoldFacet), drgIsGold);                     // 24K 纯金：抛光棱面 0.12 镜面 + 锻打凹槽 0.28 缎金
+        drgRough = mix(drgRough, mix(0.36, 0.14, drgGoldFacet), drgIsMagnite);                  // 赤铁：粗糙黑铁 0.36 + 抛光赤铜脉 0.14
+        roughnessFactor = clamp(drgRough, 0.06, 0.96);
+      `;
+
+      metalChunk += `
+        float drgMetal = 0.05;
+        if (uBiome < 0.5) drgMetal = 0.10;
+        else if (uBiome > 3.5) drgMetal = mix(0.12, 0.02, drgSnowMask);
+        drgMetal = mix(drgMetal, 0.02, drgIsPlat + drgIsDirt);
+        drgMetal = mix(drgMetal, 0.14, drgIsOre);                                               // 晶矿保持真电介质玻璃反光（白高光 + 深宝石内色）
+        drgMetal = mix(drgMetal, 0.96, drgIsGold);                                              // 24K 黄金真实纯金属度 0.96
+        drgMetal = mix(drgMetal, 0.90, drgIsMagnite);                                           // 赤铁矿金属度 0.90
+        metalnessFactor = clamp(drgMetal, 0.0, 0.98);
+      `;
+
+      normChunk += `
+        // 世界空间解析 3D 硬朗凿面法线凹凸（保留清脆切割晶面与纯金锻面，杜绝糊成云雾斑）
+        float drgBumpFade = smoothstep(46.0, 4.0, length(vViewPosition));
+        if (drgBumpFade > 0.01) {
+          float eps = 0.075;
+          float h0 = drgTerrainH(vWorldPos, drgIsOre, drgIsPlat, drgIsMetalOre);
+          vec3 gW = vec3(
+            drgTerrainH(vWorldPos + vec3(eps, 0.0, 0.0), drgIsOre, drgIsPlat, drgIsMetalOre) - h0,
+            drgTerrainH(vWorldPos + vec3(0.0, eps, 0.0), drgIsOre, drgIsPlat, drgIsMetalOre) - h0,
+            drgTerrainH(vWorldPos + vec3(0.0, 0.0, eps), drgIsOre, drgIsPlat, drgIsMetalOre) - h0
+          ) / eps;
+          vec3 gV = mat3(viewMatrix) * gW;
+          gV -= normal * dot(gV, normal);
+          float rockAmt = uBiome > 3.5 ? 0.10 : 0.16;
+          float bAmt = mix(mix(rockAmt, 0.13, drgIsOre), 0.075, drgIsMetalOre) * (1.0 - drgSnowMask * 0.55) * drgBumpFade;
+          normal = normalize(normal - clamp(gV, -2.4, 2.4) * bAmt);
+        }
+      `;
+
+      lightsMapChunk += `
+        vec3 drgTerrainRad = vec3(0.0);
+        #if defined( USE_ENVMAP ) && defined( RE_IndirectSpecular )
+          drgTerrainRad = radiance;
+          // 纯金/赤铁拉高环境镜面反射并平衡色温；冰壁与晶矿脉同步增强清晰镜面反光
+          vec3 metalRadBoost = mix(vec3(1.92, 1.48, 1.00), vec3(1.85, 1.35, 1.05), drgIsMagnite);
+          radiance *= mix(vec3(1.0), metalRadBoost, drgIsMetalOre);
+          float drgIceWall = step(3.5, uBiome) * (1.0 - drgSnowMask) * drgIsRock;
+          radiance *= mix(1.0, 1.75, max(drgIsOre, drgIceWall));
+        #endif
+      `;
+
+      opaqueChunk = `
+        vec3 drgLit = outgoingLight * uLightScale;
+        vec3 drgV = normalize(vViewPosition);
+        float drgNdotV = clamp(abs(dot(normal, drgV)), 0.0, 1.0);
+        float drgFres = pow(1.0 - drgNdotV, 3.0);
+
+        // 矿物结晶随头灯视角闪烁 + 深层焦散内光 + 纯白玻璃镜面反光（彻底消除肥皂粉白自发光底噪！）
+        float drgPulse = 0.90 + 0.14 * sin(uTime * 2.4 + vWorldPos.x * 0.7 + vWorldPos.z * 0.7);
+        float drgFlatGlowScale = mix(mix(1.0, 0.22, drgIsOre), 0.16, drgIsMetalOre);
+        vec3 drgEmissive = vColor.rgb * vGlow * uGlowScale * drgPulse * drgFlatGlowScale;
+        if (drgIsOre > 0.05) {
+          // 1) 真实切割晶体纯白镜面反光（借用真实 PMREM 环境反射，随菲涅尔角跃升！）
+          float oreSpecF = 0.15 + 0.85 * drgFres;
+          drgLit += drgTerrainRad * oreSpecF * (0.55 + 0.65 * drgOreFacet) * drgIsOre;
+          // 2) 深层折射焦散核光 + 棱边折光高光 + 针尖碎钻闪点
+          drgEmissive += vColor.rgb * drgOreInner * clamp(vGlow, 0.2, 1.2) * uGlowScale * 0.78 * drgIsOre;
+          drgEmissive += (vColor.rgb * 0.85 + vec3(0.28)) * pow(1.0 - drgNdotV, 2.4) * (0.28 + 0.35 * clamp(vGlow, 0.0, 1.2)) * drgIsOre;
+          float drgViewTwinkle = pow(max(0.0, drgNoise(vWorldPos * 14.5 + drgV * 2.6 + vec3(0.0, uTime * 0.25, 0.0))), 11.0) * drgIsOre;
+          drgEmissive += (vColor.rgb + 0.65) * drgViewTwinkle * 1.15;
+        }
+        if (drgIsMetalOre > 0.05) {
+          // 真实 24K 金 / 锻造赤铁视角镜面闪耀：克制针尖镜面星点 + 极掠射金属边（绝不触发整片泛光）
+          float gHeadSpec = pow(drgNdotV, 48.0) * (0.35 + 0.65 * drgGoldFacet);
+          float gMicroGlint = pow(max(0.0, drgNoise(vWorldPos * 16.0 + drgV * 3.0)), 14.0) * (0.25 + 0.75 * drgNdotV);
+          vec3 mGlintCol = mix(vec3(1.12, 0.72, 0.16), vec3(1.18, 0.52, 0.14), drgIsMagnite);
+          vec3 mRimCol = mix(vec3(0.88, 0.52, 0.09), vec3(0.82, 0.32, 0.08), drgIsMagnite);
+          drgEmissive += mGlintCol * (gHeadSpec * 0.14 + gMicroGlint * 0.62) * drgIsMetalOre;
+          drgEmissive += mRimCol * pow(1.0 - drgNdotV, 4.5) * 0.12 * drgIsMetalOre;
+        }
+
+        // 熔火核心：炽热脉动熔岩裂隙（白黄高温中心 -> 橙红边缘，锐利自然）
+        if (uBiome > 1.5 && uBiome < 2.5 && drgMagmaCrack > 0.01) {
+          float mPulse = 0.84 + 0.22 * sin(uTime * 2.8 + vWorldPos.x * 0.4 + vWorldPos.z * 0.4);
+          vec3 lavaCol = mix(vec3(1.75, 0.32, 0.02), vec3(2.45, 1.35, 0.24), smoothstep(0.45, 0.92, drgMagmaCrack));
+          drgEmissive += lavaCol * drgMagmaCrack * mPulse;
+        }
+        // 冰封岩层：冰壁通透镜面反射与青蓝次表面边缘光 + 积雪头灯碎钻微闪
+        if (uBiome > 3.5) {
+          float iceWallM = (1.0 - drgSnowMask) * drgIsRock;
+          drgLit += drgTerrainRad * (0.10 + 0.48 * drgFres) * iceWallM * 0.65;
+          drgEmissive += vec3(0.16, 0.58, 0.88) * drgFres * iceWallM * 0.28;
+          if (drgSnowMask > 0.25) {
+            float snowGlint = pow(max(0.0, drgNoise(vWorldPos * 16.0 + drgV * 3.0)), 9.0) * drgSnowMask;
+            drgEmissive += vec3(0.80, 0.94, 1.0) * snowGlint * 0.65;
+          }
+        }
+        // 晶簇洞穴：冷岩切面轮廓光 + 稀疏石英微脉
+        if (uBiome < 0.5) {
+          drgEmissive += uRimColor * drgFres * drgIsRock * 0.10;
+          if (drgCrystalVein > 0.01) {
+            drgEmissive += vec3(0.20, 0.76, 1.15) * drgCrystalVein * 0.48;
+          }
+        }
+
+        // 3D 声呐扫描波（Tab）
+        if (uScanStrength > 0.005) {
+          float sd = length(vWorldPos - uScanOrigin);
+          float wave = exp(-pow((sd - uScanRadius) * 0.62, 2.0));
+          float trail = smoothstep(uScanRadius - 14.0, uScanRadius, sd) * step(sd, uScanRadius + 1.5);
+          vec3 gf = abs(fract(vWorldPos * 0.5 - 0.5) - 0.5);
+          float grid = 1.0 - smoothstep(0.0, 0.055, min(gf.x, min(gf.y, gf.z)));
+          drgEmissive += vec3(0.22, 0.92, 1.05) * (wave * 1.08 + trail * grid * 0.30) * uScanStrength;
+          float drgScanOre = max(drgIsOre, drgIsMetalOre);
+          if (drgScanOre > 0.2 && sd < uScanRadius) drgEmissive += vColor.rgb * 0.62 * uScanStrength * drgScanOre;
+        }
+
+        float drgPeak = max(drgLit.r, max(drgLit.g, drgLit.b));
+        float drgSpecKeep = max(drgIsMetalOre, drgIsOre * 0.85);
+        float drgCompThresh = mix(0.84, 1.24, drgSpecKeep);
+        float drgOver = max(0.0, drgPeak - drgCompThresh);
+        drgLit *= 1.0 / (1.0 + drgOver * mix(0.72, 0.40, drgSpecKeep));
+        drgLit = mix(drgLit, vec3(dot(drgLit, vec3(0.3333))), clamp(drgOver * 0.22, 0.0, 0.40) * (1.0 - drgSpecKeep));
+        outgoingLight = drgLit + drgEmissive;
+        #include <opaque_fragment>
+      `;
+    } else if (isCrystal) {
+      // 真半透明折射高反光水晶着色器（Snell 折射双层内部晶裂焦散 + Beer-Lambert 深润宝石吸收 + 纯白棱镜镜面反光 + 菲涅尔物理透明度！）
+      colorChunk += `
+        vec3 drgCWCross = cross(dFdx(vWorldPos), dFdy(vWorldPos));
+        vec3 drgCWNorm = length(drgCWCross) > 1e-6 ? normalize(drgCWCross) : vec3(0.0, 1.0, 0.0);
+        if (!gl_FrontFacing) drgCWNorm = -drgCWNorm;
+        vec3 drgCWView = normalize(cameraPosition - vWorldPos);
+        vec3 drgCRefr = refract(-drgCWView, drgCWNorm, 0.65);
+        float drgCInner1 = pow(abs(drgNoise((vWorldPos + drgCRefr * 0.22) * 5.6) * 2.0 - 1.0), 1.45);
+        float drgCInner2 = pow(clamp(drgNoise((vWorldPos + drgCRefr * 0.46) * 3.2), 0.0, 1.0), 1.9);
+        float drgCGrain = drgNoise(vLocalPos * 14.0);
+        vec3 drgCRawCol = diffuseColor.rgb;
+        // Beer-Lambert 深润内部宝石吸色（中心通透深邃、绝不发粉发白）
+        vec3 drgCDeep = pow(max(drgCRawCol, vec3(0.02)), vec3(1.52)) * (0.36 + 0.34 * drgCInner1);
+        diffuseColor.rgb = drgCDeep + drgCRawCol * drgCInner2 * 0.24;
+      `;
+      roughChunk += `
+        roughnessFactor = clamp(0.045 + drgCGrain * 0.045, 0.04, 0.11);
+      `;
+      metalChunk += `
+        metalnessFactor = 0.08;
+      `;
+      normChunk += `
+        float drgCBumpFade = smoothstep(26.0, 1.5, length(vViewPosition));
+        if (drgCBumpFade > 0.01) {
+          vec3 dPx = dFdx(-vViewPosition);
+          vec3 dPy = dFdy(-vViewPosition);
+          vec3 r1 = cross(dPy, normal);
+          vec3 r2 = cross(normal, dPx);
+          float det = dot(dPx, r1);
+          if (abs(det) > 1e-6) {
+            vec3 sg = sign(det) * (dFdx(drgCGrain) * r1 + dFdy(drgCGrain) * r2);
+            normal = normalize(abs(det) * normal - clamp(sg, -abs(det) * 0.6, abs(det) * 0.6) * 0.016 * drgCBumpFade);
+          }
+        }
+      `;
+      lightsMapChunk += `
+        vec3 drgCrystalRad = vec3(0.0);
+        #if defined( USE_ENVMAP ) && defined( RE_IndirectSpecular )
+          drgCrystalRad = radiance;
+          radiance *= 2.55;
+        #endif
+      `;
+      opaqueChunk = `
+        vec3 drgLit = outgoingLight * uLightScale;
+        vec3 drgV = normalize(vViewPosition);
+        float drgCNdotV = clamp(abs(dot(normal, drgV)), 0.0, 1.0);
+        float drgCFres = pow(1.0 - drgCNdotV, 2.75);
+        // 1) 真实玻璃/切割水晶表面纯白+微色散镜面反光（PMREM 环境光板锐利倒影！）
+        float drgCSpecF = 0.16 + 0.84 * drgCFres;
+        vec3 drgCDisp = mix(vec3(0.90, 1.00, 1.14), vec3(1.14, 0.99, 0.88), clamp(drgCWNorm.y * 0.5 + 0.5, 0.0, 1.0));
+        vec3 drgCMirror = drgCrystalRad * drgCSpecF * drgCDisp * 1.15;
+        // 2) 内部全反射焦散核光 + 棱脊玻璃折光亮边（克制平光底噪，保持六棱切面立体锐利）
+        float drgCGlowAmt = clamp(vGlow, 0.0, 1.6);
+        vec3 drgCCaustic = drgCRawCol * (0.14 + 0.58 * drgCInner2 + 0.24 * drgCInner1) * (0.28 + 0.52 * drgCGlowAmt) * uGlowScale;
+        vec3 drgCEdge = mix(drgCRawCol * 1.05 + vec3(0.24), vec3(1.0), 0.52) * pow(1.0 - drgCNdotV, 2.15) * (0.42 + 0.34 * drgCGlowAmt);
+        float drgCSpark = pow(drgCNdotV, 44.0) * (0.35 + 0.65 * drgCInner1) * 0.42;
+        vec3 drgCTot = drgLit + drgCMirror + drgCCaustic + drgCEdge + vec3(1.0) * drgCSpark;
+        float drgPeak = max(drgCTot.r, max(drgCTot.g, drgCTot.b));
+        float drgOver = max(0.0, drgPeak - 1.38);
+        drgCTot *= 1.0 / (1.0 + drgOver * 0.36);
+        outgoingLight = drgCTot;
+        // 3) 物理菲涅尔透明度：正视中心 44%~58% 半透明可清晰透视后方基座/洞壁，掠射角与高光面趋近 95% 实感镜面！
+        diffuseColor.a = clamp(0.42 + 0.52 * drgCFres + 0.14 * drgCInner1 + min(0.14, length(drgCMirror) * 0.16), 0.44, 0.96);
+        #include <opaque_fragment>
+      `;
+    } else if (isMetal) {
+      // 8 合 1 物理分级 PBR 着色器（aSurf.x = 材质ID: 0烤漆 1枪钢 2黄铜 3防滑握把 4木纹/胡须 5黄黑警示条 6晶体 7皮肤；aSurf.y = 烘焙缝隙AO+窄倒角棱边高光）
+      colorChunk += `
+        float drgSid = vSurf.x;
+        float drgWearRaw = vSurf.y;
+        float drgCavityAO = mix(0.56, 1.06, smoothstep(0.06, 0.60, drgWearRaw));
+        float drgBevelMask = smoothstep(0.76, 0.97, drgWearRaw);
+        float drgScl = uGrainScale;
+        // 按材质分支按需计算细腻微颗粒（平衡频段消除远景金属颗粒闪烁）
+        float drgMicro = drgNoise(vLocalPos * (38.0 * drgScl));
+        float drgBumpVal = drgMicro;
+        float drgBumpAmp = 0.016;
+        float drgSurfR = 0.42;
+        float drgSurfM = 0.24;
+        float drgIsSteel = step(0.5, drgSid) * step(drgSid, 1.5);
+        float drgIsBrass = step(1.5, drgSid) * step(drgSid, 2.5);
+        float drgIsCrys = step(5.5, drgSid) * step(drgSid, 6.5);
+        float drgIsGlow = smoothstep(0.24, 0.56, vGlow);
+        vec3 drgRawCol = diffuseColor.rgb;
+        float drgCrysInner = 0.0;
+
+        if (drgSid < 0.5) {
+          // 0: 工业烤漆装甲（饱满厚重缎面烤漆 + 窄倒角露钢银亮微光 + 深邃缝隙阴影）
+          diffuseColor.rgb *= (0.96 + 0.08 * drgMicro);
+          vec3 edgeTint = diffuseColor.rgb * 1.24 + vec3(0.09, 0.10, 0.12);
+          diffuseColor.rgb = mix(diffuseColor.rgb, edgeTint, drgBevelMask * 0.38 * (1.0 - drgIsGlow));
+          drgSurfR = mix(0.36 + (drgMicro - 0.5) * 0.06, 0.20, drgBevelMask * 0.70);
+          drgSurfM = mix(0.26, 0.74, drgBevelMask * 0.60);
+          drgBumpAmp = 0.014;
+        } else if (drgSid < 1.5) {
+          // 1: 精工拉丝锻造枪钢（真实 M:0.88 金属反射 + 锐利机加工银亮倒角 + 清晰暗钢明暗对比，告别灰蓝塑料感！）
+          float streak = drgNoise(vLocalPos * vec3(36.0, 14.0, 36.0) * drgScl) * 0.72 + drgMicro * 0.28;
+          drgBumpVal = streak;
+          diffuseColor.rgb = max(diffuseColor.rgb, vec3(0.11, 0.125, 0.152));
+          diffuseColor.rgb *= (0.86 + 0.26 * streak);
+          diffuseColor.rgb += vec3(0.20, 0.23, 0.27) * drgBevelMask * 0.56;
+          drgSurfR = clamp(0.22 + (streak - 0.5) * 0.11 - drgBevelMask * 0.08, 0.12, 0.34);
+          drgSurfM = 0.88;
+          drgBumpAmp = 0.022;
+        } else if (drgSid < 2.5) {
+          // 2: 锻造 24K 精金 / 抛光黄铜（暖橙金纯金属反射 + 细腻拉丝微光 + 暖金倒角高光，杜绝冷光偏绿）
+          float goldBrushed = drgNoise(vLocalPos * vec3(28.0, 16.0, 28.0) * drgScl) * 0.65 + drgMicro * 0.35;
+          drgBumpVal = goldBrushed;
+          diffuseColor.rgb *= vec3(1.04, 0.91, 0.78) * (0.90 + 0.18 * goldBrushed);
+          diffuseColor.rgb += vec3(0.16, 0.10, 0.020) * drgBevelMask * 0.48;
+          drgSurfR = clamp(0.15 + (goldBrushed - 0.5) * 0.08 - drgBevelMask * 0.04, 0.09, 0.25);
+          drgSurfM = 0.96;
+          drgBumpAmp = 0.020;
+        } else if (drgSid < 3.5) {
+          // 3: 防滑战术橡胶 / 皮革握把（细密菱形滚花凹凸法线）
+          float k1 = sin((vLocalPos.x + vLocalPos.y + vLocalPos.z) * 64.0 * drgScl);
+          float k2 = sin((vLocalPos.x - vLocalPos.y + vLocalPos.z) * 64.0 * drgScl);
+          drgBumpVal = (k1 * k2) * 0.5 + 0.5;
+          diffuseColor.rgb *= (0.89 + 0.14 * drgBumpVal);
+          drgSurfR = 0.90;
+          drgSurfM = 0.04;
+          drgBumpAmp = 0.048;
+        } else if (drgSid < 4.5) {
+          // 4: 胡桃木纹枪托/镐柄 & 矮人编织大胡子（流动纤维纹路）
+          float grain = sin((vLocalPos.y * 28.0 + vLocalPos.z * 22.0) * drgScl + drgNoise(vLocalPos * 10.0 * drgScl) * 3.4) * 0.5 + 0.5;
+          drgBumpVal = grain * 0.72 + drgMicro * 0.28;
+          diffuseColor.rgb *= (0.85 + 0.24 * grain);
+          drgSurfR = 0.72;
+          drgSurfM = 0.04;
+          drgBumpAmp = 0.054;
+        } else if (drgSid < 5.5) {
+          // 5: 工业黄黑 45° 警戒斜纹涂装（锋利干净无杂斑！）
+          float stripe = smoothstep(-0.05, 0.05, sin((vLocalPos.x + vLocalPos.y + vLocalPos.z) * 24.0 * drgScl));
+          vec3 hazCol = mix(vec3(0.11, 0.12, 0.15), vec3(0.95, 0.67, 0.11), stripe);
+          diffuseColor.rgb = hazCol * (0.94 + 0.10 * drgMicro) + vec3(0.06, 0.06, 0.07) * drgBevelMask * 0.26;
+          drgSurfR = mix(0.42, 0.25, drgBevelMask * 0.5);
+          drgSurfM = mix(0.20, 0.58, drgBevelMask * 0.45);
+          drgBumpAmp = 0.024;
+        } else if (drgSid < 6.5) {
+          // 6: 通透棱镜晶体/光学玻璃镜片（深邃宝石内吸收 + Snell 内部折射晶裂 + 纯白玻璃镜面反光）
+          vec3 cWCross = cross(dFdx(vWorldPos), dFdy(vWorldPos));
+          vec3 cWNorm = length(cWCross) > 1e-6 ? normalize(cWCross) : vec3(0.0, 1.0, 0.0);
+          vec3 cWView = normalize(cameraPosition - vWorldPos);
+          vec3 cRefr = refract(-cWView, cWNorm, 0.65);
+          drgCrysInner = pow(clamp(drgNoise((vWorldPos + cRefr * 0.18) * 7.5), 0.0, 1.0), 1.8);
+          float facet = abs(drgNoise(vLocalPos * 6.5) * 2.0 - 1.0);
+          drgBumpVal = facet;
+          vec3 deepGem = pow(max(diffuseColor.rgb, vec3(0.02)), vec3(1.48)) * (0.42 + 0.36 * facet);
+          diffuseColor.rgb = deepGem + diffuseColor.rgb * drgCrysInner * 0.25;
+          drgSurfR = 0.05;
+          drgSurfM = 0.08;
+          drgBumpAmp = 0.018;
+        } else {
+          // 7: 矮人皮肤 / 软质织物（柔和哑光，绝无塑料反光）
+          diffuseColor.rgb *= (0.96 + 0.06 * drgMicro);
+          drgSurfR = 0.74;
+          drgSurfM = 0.02;
+          drgBumpAmp = 0.012;
+        }
+        // 缝隙 AO 与低光脏污深度（发光体与通透晶体免暗化）
+        diffuseColor.rgb *= mix(drgCavityAO, 1.04, max(drgIsGlow, drgIsCrys * 0.7));
+      `;
+      roughChunk += `
+        roughnessFactor = clamp(mix(drgSurfR, 0.12, drgIsGlow * (1.0 - max(drgIsBrass, drgIsCrys) * 0.85)), 0.045, 0.95);
+      `;
+      metalChunk += `
+        metalnessFactor = clamp(mix(drgSurfM, 0.12, drgIsGlow * (1.0 - max(drgIsBrass, drgIsSteel) * 0.88)), 0.0, 0.98);
+      `;
+      normChunk += `
+        float drgMBumpFade = smoothstep(14.0, 1.2, length(vViewPosition));
+        if (drgMBumpFade > 0.01 && drgBumpAmp > 0.005) {
+          vec3 dPx = dFdx(-vViewPosition);
+          vec3 dPy = dFdy(-vViewPosition);
+          vec3 r1 = cross(dPy, normal);
+          vec3 r2 = cross(normal, dPx);
+          float det = dot(dPx, r1);
+          if (abs(det) > 1e-6) {
+            vec3 sg = sign(det) * (dFdx(drgBumpVal) * r1 + dFdy(drgBumpVal) * r2);
+            normal = normalize(abs(det) * normal - clamp(sg, -abs(det) * 0.72, abs(det) * 0.72) * drgBumpAmp * drgMBumpFade);
+          }
+        }
+      `;
+      lightsMapChunk += `
+        vec3 drgMetalRad = vec3(0.0);
+        #if defined( USE_ENVMAP ) && defined( RE_IndirectSpecular )
+          drgMetalRad = radiance;
+          radiance *= mix(vec3(1.0), vec3(1.48, 1.24, 0.92), drgIsBrass);
+          radiance *= mix(vec3(1.0), vec3(1.45, 1.50, 1.58), drgIsSteel);
+          radiance *= mix(1.0, 2.35, drgIsCrys);
+        #endif
+      `;
+      opaqueChunk = `
+        vec3 drgLit = outgoingLight * uLightScale;
+        vec3 drgV = normalize(vViewPosition);
+        float drgNdotV = clamp(abs(dot(normal, drgV)), 0.0, 1.0);
+        float drgFres = pow(1.0 - drgNdotV, 3.0);
+        // 枪钢仅补极微弱顶光避免死黑，保留深邃冷钢明暗对比；晶体叠加真实玻璃纯白镜面反光！
+        drgLit += diffuseColor.rgb * (0.03 + 0.04 * abs(normal.y)) * drgIsSteel;
+        if (drgIsCrys > 0.5) {
+          drgLit += drgMetalRad * (0.16 + 0.84 * drgFres) * 1.05;
+        }
+        vec3 drgRimBase = mix(mix(uRimColor, vec3(0.98, 0.94, 0.86), 0.48), vec3(1.0, 0.76, 0.24), drgIsBrass);
+        vec3 drgRimCol = mix(drgRimBase, drgRawCol * 0.95 + vec3(0.32), drgIsCrys);
+        vec3 drgRim = drgRimCol * drgFres * (0.14 + 0.28 * metalnessFactor + 0.20 * drgBevelMask + 0.62 * drgIsCrys);
+        // 晶体（非高能灯管/照明弹）压低泛白平光，将发光引向内部焦散核与棱边折光！
+        float drgIsLamp = smoothstep(2.1, 3.2, vGlow);
+        vec3 drgCrysEmis = drgRawCol * (0.14 + 0.62 * drgCrysInner + 0.34 * drgFres) * min(vGlow, 1.8) * uGlowScale * 0.85;
+        vec3 drgStdEmis = vColor.rgb * vGlow * uGlowScale * 1.15;
+        vec3 drgEmissive = mix(drgStdEmis, mix(drgCrysEmis, drgStdEmis, drgIsLamp), drgIsCrys);
+        float drgPeak = max(drgLit.r, max(drgLit.g, drgLit.b));
+        float drgHiSpec = max(max(drgIsBrass, drgIsSteel * 0.85), drgIsCrys);
+        float drgOver = max(0.0, drgPeak - mix(0.88, 1.50, drgHiSpec));
+        drgLit *= 1.0 / (1.0 + drgOver * mix(0.65, 0.28, drgHiSpec));
+        outgoingLight = drgLit + drgRim + drgEmissive;
+        #include <opaque_fragment>
+      `;
+    } else if (isFlora) {
+      // 生态植物/真菌专属有机 PBR 着色器：平滑曲面受光 + 伞盖/叶片放射脉络微浮雕 + 蜡质湿润表皮反光 + 真实次表面透光散射 (SSS)！
+      colorChunk += `
+        float drgFSid = vSurf.x;
+        float drgFAO = mix(0.52, 1.08, smoothstep(0.05, 0.62, vSurf.y));
+        float drgFCell = drgNoise(vLocalPos * 12.0) * 0.60 + drgNoise(vLocalPos * 28.0) * 0.40;
+        float drgFAniso = sin(atan(vLocalPos.z, vLocalPos.x) * 18.0 + drgNoise(vLocalPos * 5.0) * 2.2) * 0.5 + 0.5;
+        float drgFVein = 1.0 - smoothstep(0.0, 0.20, abs(drgNoise(vLocalPos * 7.5) * 2.0 - 1.0));
+        float drgIsStem = step(2.5, drgFSid) * step(drgFSid, 4.5); // S_GRIP(3)/S_WOOD(4) = 菌柄/树皮/苔藓根座
+        float drgIsLeaf = step(6.5, drgFSid) + step(drgFSid, 0.5); // S_SKIN(7)/S_PAINT(0) = 蜡质菌盖/蕨叶/花瓣
+        float drgIsGill = step(5.5, drgFSid) * step(drgFSid, 6.5); // S_CRYSTAL(6) = 荧光菌褶/花蕊/透光孢囊
+        float drgIsGoldStamen = step(1.5, drgFSid) * step(drgFSid, 2.5); // S_BRASS(2) = 金色花蕊丝
+        vec3 drgFRaw = diffuseColor.rgb;
+        float drgFBump = drgFCell;
+        float drgFRough = 0.52;
+        float drgFMetal = 0.03;
+
+        if (drgIsStem > 0.5) {
+          // 纤维状菌柄/木质藤蔓/苔藓腐殖土（深邃纵向纤维沟槽与温暖暗部）
+          float fib = sin(atan(vLocalPos.z, vLocalPos.x) * 12.0 + vLocalPos.y * 8.0 + drgFCell * 2.6) * 0.5 + 0.5;
+          drgFBump = fib * 0.7 + drgFCell * 0.3;
+          diffuseColor.rgb *= (0.76 + 0.30 * fib) * drgFAO;
+          drgFRough = 0.78 - drgFCell * 0.12;
+        } else if (drgIsGill > 0.5) {
+          // 湿润荧光菌褶/半透发光孢子囊/花蜜芯（深脉络 + 湿润水光）
+          drgFBump = drgFVein;
+          vec3 deepBio = pow(max(diffuseColor.rgb, vec3(0.02)), vec3(1.42)) * 0.56;
+          diffuseColor.rgb = mix(deepBio, diffuseColor.rgb * 1.04, 0.35 + 0.65 * drgFVein);
+          drgFRough = 0.14;
+        } else if (drgIsGoldStamen > 0.5) {
+          drgFBump = drgFCell;
+          drgFRough = 0.24;
+          drgFMetal = 0.85;
+        } else {
+          // 菌盖/蕨叶/花瓣：放射状脉络微浮雕 + 蜡质露水柔亮反光 + 优雅色彩层次
+          drgFBump = drgFAniso * 0.45 + drgFVein * 0.35 + drgFCell * 0.20;
+          diffuseColor.rgb *= (0.82 + 0.20 * drgFAniso + 0.14 * drgFVein) * mix(drgFAO, 1.02, 0.35);
+          drgFRough = clamp(0.32 + (1.0 - drgFCell) * 0.22, 0.22, 0.56);
+        }
+      `;
+      roughChunk += `
+        roughnessFactor = clamp(drgFRough, 0.10, 0.90);
+      `;
+      metalChunk += `
+        metalnessFactor = drgFMetal;
+      `;
+      normChunk += `
+        float drgFBumpFade = smoothstep(28.0, 1.8, length(vViewPosition));
+        if (drgFBumpFade > 0.01) {
+          vec3 dPx = dFdx(-vViewPosition);
+          vec3 dPy = dFdy(-vViewPosition);
+          vec3 r1 = cross(dPy, normal);
+          vec3 r2 = cross(normal, dPx);
+          float det = dot(dPx, r1);
+          if (abs(det) > 1e-6) {
+            vec3 sg = sign(det) * (dFdx(drgFBump) * r1 + dFdy(drgFBump) * r2);
+            float fAmp = mix(0.048, 0.085, drgIsStem);
+            normal = normalize(abs(det) * normal - clamp(sg, -abs(det) * 1.1, abs(det) * 1.1) * fAmp * drgFBumpFade);
+          }
+        }
+      `;
+      lightsMapChunk += `
+        vec3 drgFloraRad = vec3(0.0);
+        #if defined( USE_ENVMAP ) && defined( RE_IndirectSpecular )
+          drgFloraRad = radiance;
+          radiance *= mix(1.22, 1.85, drgIsGill);
+        #endif
+      `;
+      opaqueChunk = `
+        vec3 drgLit = outgoingLight * uLightScale;
+        vec3 drgV = normalize(vViewPosition);
+        float drgFNdotV = clamp(abs(dot(normal, drgV)), 0.0, 1.0);
+        float drgFFres = pow(1.0 - drgFNdotV, 2.25);
+        // 真实植物次表面透光散射 (SSS)：叶片/菌盖/花瓣边缘透出温润柔光 + 蜡质表皮露水高光
+        vec3 drgSSSCol = drgFRaw * vec3(1.12, 1.18, 0.92) + vec3(0.04);
+        vec3 drgSSS = drgSSSCol * drgFFres * mix(0.32, 0.12, drgIsStem) * (0.65 + 0.55 * drgFVein);
+        // 菌盖/叶片/荧光囊叠加细微露水镜面微光（彻底告别干瘪哑光塑料）
+        drgLit += drgFloraRad * (0.06 + 0.34 * drgFFres) * mix(0.45, 0.92, drgIsGill) * (1.0 - drgIsStem * 0.78);
+        // 生物荧光脉动（引向脉络与透光边，避免整片过曝死白）
+        float drgFPulse = 0.90 + 0.14 * sin(uTime * 2.2 + vWorldPos.x * 0.6 + vWorldPos.z * 0.6);
+        vec3 drgFEmis = drgFRaw * clamp(vGlow, 0.0, 1.8) * uGlowScale * drgFPulse * mix(0.34 + 0.42 * drgFFres + 0.24 * drgFVein, 0.24 + 0.52 * drgFVein + 0.44 * drgFFres, drgIsGill);
+        float drgPeak = max(drgLit.r, max(drgLit.g, drgLit.b));
+        float drgOver = max(0.0, drgPeak - 1.05);
+        drgLit *= 1.0 / (1.0 + drgOver * 0.52);
+        outgoingLight = drgLit + drgSSS + drgFEmis;
+        #include <opaque_fragment>
+      `;
+    } else if (isOrganic) {
+      // 异星生物分层材质（aSurf.x: 0硬质虹彩几丁质甲壳 / 1湿润半透脉动荧光弱点肉囊 / 2骨质獠牙利爪；aSurf.y: 甲片叠缝AO+背脊高光）
+      colorChunk += `
+        float drgOid = vSurf.x;
+        float drgOAO = mix(0.46, 1.10, smoothstep(0.04, 0.64, vSurf.y));
+        float drgORidge = smoothstep(0.68, 0.95, vSurf.y);
+        float drgChitin = drgNoise(vLocalPos * 12.0) * 0.55 + (sin(vLocalPos.z * 16.0 + drgNoise(vLocalPos * 4.5) * 2.2) * 0.5 + 0.5) * 0.45;
+        float drgVeins = 1.0 - smoothstep(0.0, 0.20, abs(drgNoise(vLocalPos * 6.5 + vec3(0.0, uTime * 0.15, 0.0)) * 2.0 - 1.0));
+        float drgIsFlesh = step(0.5, drgOid) * step(drgOid, 1.5);
+        float drgOGlow = smoothstep(0.16, 0.48, vGlow);
+        vec3 drgORawCol = diffuseColor.rgb;
+        if (drgIsFlesh > 0.5) {
+          // 1: 湿润半透荧光弱点肉囊（深邃内部脏器底色 + 鲜明脉动生物血管纹，拒绝扁平白黄纸片！）
+          vec3 deepFlesh = pow(max(diffuseColor.rgb, vec3(0.02)), vec3(1.55)) * 0.52;
+          diffuseColor.rgb = mix(deepFlesh, diffuseColor.rgb * 0.96, drgVeins * 0.85);
+        } else if (drgOid >= 1.5) {
+          // 2: 象牙骨质獠牙/骨刺（清晰纵向釉质沟槽明暗）
+          float flute = sin((vLocalPos.x + vLocalPos.z) * 42.0) * 0.5 + 0.5;
+          diffuseColor.rgb *= (0.76 + 0.30 * flute);
+        } else {
+          // 0: 硬质深暗几丁质甲壳（甲脊微微褪色反光 + 叠缝深阴影）
+          diffuseColor.rgb *= (0.82 + 0.26 * drgChitin);
+          diffuseColor.rgb += vec3(0.06, 0.08, 0.12) * drgORidge;
+        }
+        diffuseColor.rgb *= mix(drgOAO, 1.02, drgOGlow * (1.0 - drgIsFlesh * 0.65));
+      `;
+      roughChunk += `
+        float drgORough = drgIsFlesh > 0.5 ? 0.08 : drgOid >= 1.5 ? 0.30 : clamp(0.24 + (drgChitin - 0.5) * 0.16 - drgORidge * 0.08, 0.14, 0.48);
+        roughnessFactor = clamp(mix(drgORough, 0.10, drgOGlow), 0.07, 0.72);
+      `;
+      metalChunk += `
+        metalnessFactor = drgOid < 0.5 ? 0.28 : drgIsFlesh > 0.5 ? 0.06 : 0.05;
+      `;
+      normChunk += `
+        float drgOBumpFade = smoothstep(32.0, 2.5, length(vViewPosition));
+        if (drgOBumpFade > 0.01) {
+          vec3 dPx = dFdx(-vViewPosition);
+          vec3 dPy = dFdy(-vViewPosition);
+          vec3 r1 = cross(dPy, normal);
+          vec3 r2 = cross(normal, dPx);
+          float det = dot(dPx, r1);
+          if (abs(det) > 1e-6) {
+            float bSrc = drgIsFlesh > 0.5 ? drgVeins : drgChitin;
+            vec3 sg = sign(det) * (dFdx(bSrc) * r1 + dFdy(bSrc) * r2);
+            normal = normalize(abs(det) * normal - clamp(sg, -abs(det) * 1.3, abs(det) * 1.3) * 0.105 * drgOBumpFade);
+          }
+        }
+      `;
+      lightsMapChunk += `
+        vec3 drgOrgRad = vec3(0.0);
+        #if defined( USE_ENVMAP ) && defined( RE_IndirectSpecular )
+          drgOrgRad = radiance;
+          radiance *= mix(1.0, 1.95, drgIsFlesh);
+        #endif
+      `;
+      opaqueChunk = `
+        vec3 drgLit = outgoingLight * uLightScale;
+        vec3 drgV = normalize(vViewPosition);
+        float drgONdotV = clamp(abs(dot(normal, drgV)), 0.0, 1.0);
+        float drgFres = pow(1.0 - drgONdotV, 2.35);
+        // 湿润粘膜弱点肉囊叠加清晰纯白水光镜面反光！
+        if (drgIsFlesh > 0.5) {
+          drgLit += drgOrgRad * (0.14 + 0.86 * drgFres) * 0.85;
+        }
+        // 几丁质甲壳虹彩油光轮廓 + 弱点肉囊次表面散射透光边缘
+        vec3 drgIrid = mix(uRimColor, vec3(0.45, 0.78, 0.98), 0.38);
+        vec3 drgRim = mix(drgIrid, drgORawCol * 1.15 + vec3(0.18), max(drgOGlow, drgIsFlesh)) * drgFres * (0.44 + 0.45 * drgIsFlesh);
+        float drgBioPulse = 0.88 + 0.18 * sin(uTime * 3.4 + vLocalPos.z * 3.5);
+        vec3 drgFleshEmis = drgORawCol * (0.12 + 0.52 * drgVeins + 0.48 * drgFres) * clamp(vGlow, 0.0, 1.6) * uGlowScale * 0.82 * drgBioPulse;
+        vec3 drgStdBioEmis = vColor.rgb * vGlow * uGlowScale * 1.05 * drgBioPulse;
+        vec3 drgEmissive = mix(drgStdBioEmis, drgFleshEmis, drgIsFlesh);
+        float drgPeak = max(drgLit.r, max(drgLit.g, drgLit.b));
+        float drgOver = max(0.0, drgPeak - mix(0.88, 1.32, drgIsFlesh));
+        drgLit *= 1.0 / (1.0 + drgOver * mix(0.62, 0.35, drgIsFlesh));
+        outgoingLight = drgLit + drgRim + drgEmissive;
+        #include <opaque_fragment>
+      `;
+    } else {
+      opaqueChunk = `
+        vec3 drgLit = outgoingLight * uLightScale;
+        vec3 drgEmissive = vColor.rgb * vGlow * uGlowScale * 1.15;
+        outgoingLight = drgLit + drgEmissive;
+        #include <opaque_fragment>
+      `;
+    }
+
     shader.fragmentShader = shader.fragmentShader
-      .replace('#include <common>', '#include <common>\nvarying float vGlow;\nuniform float uLightScale;\nuniform float uGlowScale;')
-      .replace(
-        '#include <opaque_fragment>',
-        // 头灯贴近表面时衰减没有下限，必然过曝：这里对高光做软压缩（峰值约限制在 1.1 以内）
-        'vec3 drgLit = outgoingLight * uLightScale;\n' +
-        'float drgPeak = max(drgLit.r, max(drgLit.g, drgLit.b));\n' +
-        'float drgOver = max(0.0, drgPeak - 0.7);\n' +
-        'drgLit *= 1.0 / (1.0 + drgOver * 0.9);\n' +
-        'drgLit = mix(drgLit, vec3(dot(drgLit, vec3(0.3333))), clamp(drgOver * 0.4, 0.0, 0.65));\n' +
-        'outgoingLight = drgLit + vColor.rgb * vGlow * uGlowScale;\n#include <opaque_fragment>'
-      );
+      .replace('#include <common>', fragHeader)
+      .replace('#include <color_fragment>', colorChunk)
+      .replace('#include <roughnessmap_fragment>', roughChunk)
+      .replace('#include <metalnessmap_fragment>', metalChunk)
+      .replace('#include <normal_fragment_maps>', normChunk)
+      .replace('#include <lights_fragment_maps>', lightsMapChunk)
+      .replace('#include <opaque_fragment>', opaqueChunk);
   };
   return m;
 }
@@ -82,6 +814,10 @@ export class World {
     this.navDirty = []; // [i0,j0,k0,i1,j1,k1]
     this.noise = null;
     this.material = World.makeMaterial();
+    // 雷达探索迷雾（2m 粗网格 XZ）
+    this.mapW = Math.ceil(W / 2);
+    this.mapD = Math.ceil(D / 2);
+    this.explored = new Uint8Array(this.mapW * this.mapD);
     this.hit = { hit: false, x: 0, y: 0, z: 0, nx: 0, ny: 1, nz: 0, dist: 0, mat: 0 };
     this._n = { x: 0, y: 0, z: 0 };
 
@@ -90,9 +826,11 @@ export class World {
     this._pos = new Float32Array(this._cap * 3);
     this._col = new Uint8Array(this._cap * 3);
     this._glow = new Uint8Array(this._cap);
+    this._mat = new Uint8Array(this._cap * 2);
     this._ev = new Float32Array(12 * 3);
     this._ec = new Float32Array(12 * 3);
     this._eg = new Float32Array(12);
+    this._em = new Uint16Array(12);
     this._nb = new Int32Array(24);
   }
 
@@ -102,7 +840,19 @@ export class World {
   }
 
   static makeMaterial() {
-    return makeGlowMaterial({ roughness: 0.9, metalness: 0.06, glowScale: 0.62 });
+    return makeGlowMaterial({ roughness: 0.86, metalness: 0.06, glowScale: 0.88, envMapIntensity: 0.78, mode: 'terrain' });
+  }
+
+  markExplored(wx, wz, radius = 14) {
+    const cx = wx * 0.5, cz = wz * 0.5, r = radius * 0.5, r2 = r * r;
+    const x0 = Math.max(0, Math.floor(cx - r)), x1 = Math.min(this.mapW - 1, Math.ceil(cx + r));
+    const z0 = Math.max(0, Math.floor(cz - r)), z1 = Math.min(this.mapD - 1, Math.ceil(cz + r));
+    for (let z = z0; z <= z1; z++) {
+      const dz = z - cz, row = z * this.mapW;
+      for (let x = x0; x <= x1; x++) {
+        if ((x - cx) * (x - cx) + dz * dz <= r2) this.explored[row + x] = 1;
+      }
+    }
   }
 
   idx(i, j, k) {
@@ -247,6 +997,47 @@ export class World {
     }
   }
 
+  // 雕刻带平整地面与拱顶的可步行矿道；mode: 'carve' 仅挖空 | 'bridge' 仅铺岩石栈桥 | 'both' 先铺桥后挖空
+  genCarveTunnel(ax, ay, az, bx, by, bz, r, withBridge = false, bridgeOnly = false) {
+    const i0 = Math.max(1, Math.floor(Math.min(ax, bx) - r - 1)), i1 = Math.min(this.W - 1, Math.ceil(Math.max(ax, bx) + r + 1));
+    const j0 = Math.max(1, Math.floor(Math.min(ay, by) - r - 3)), j1 = Math.min(this.H - 1, Math.ceil(Math.max(ay, by) + r + 1));
+    const k0 = Math.max(1, Math.floor(Math.min(az, bz) - r - 1)), k1 = Math.min(this.D - 1, Math.ceil(Math.max(az, bz) + r + 1));
+    const dx = bx - ax, dy = by - ay, dz = bz - az;
+    const len2 = dx * dx + dy * dy + dz * dz || 1;
+    const d = this.d, mat = this.mat;
+    const floorOff = r * 0.54;
+    const deckR = r * 0.94;
+    for (let j = j0; j <= j1; j++) {
+      for (let k = k0; k <= k1; k++) {
+        let b = this.idx(i0, j, k);
+        for (let i = i0; i <= i1; i++, b++) {
+          let t = ((i - ax) * dx + (j - ay) * dy + (k - az) * dz) / len2;
+          if (t < 0) t = 0;
+          else if (t > 1) t = 1;
+          const px = ax + dx * t, py = ay + dy * t, pz = az + dz * t;
+          const floorY = py - floorOff;
+          if ((withBridge || bridgeOnly) && mat[b] !== MAT.BEDROCK) {
+            const hdist = Math.hypot(i - px, k - pz);
+            if (hdist <= deckR && j <= floorY + 0.15 && j >= floorY - 2.35) {
+              const radial = clamp((deckR - hdist) / 0.85, 0, 1);
+              const depth = clamp((j - (floorY - 2.35)) / 0.75, 0, 1);
+              const bridge = Math.min(2.2, (floorY - j + 0.55) * radial * depth);
+              if (bridge > d[b]) {
+                d[b] = bridge;
+                if (bridge > 0) mat[b] = MAT.ROCK;
+              }
+            }
+          }
+          if (!bridgeOnly) {
+            const dist = Math.hypot(i - px, j - py, k - pz);
+            const sd = Math.max(dist - r, floorY - j);
+            if (sd < d[b]) d[b] = sd;
+          }
+        }
+      }
+    }
+  }
+
   genAddEllipsoid(cx, cy, cz, rx, ry, rz, matId, onlyIfAir = false) {
     const i0 = Math.max(1, Math.floor(cx - rx - 1)), i1 = Math.min(this.W - 1, Math.ceil(cx + rx + 1));
     const j0 = Math.max(1, Math.floor(cy - ry - 1)), j1 = Math.min(this.H - 1, Math.ceil(cy + ry + 1));
@@ -261,9 +1052,146 @@ export class World {
         for (let i = i0; i <= i1; i++, b++) {
           const px = (i - cx) / rx;
           const solid = (1 - Math.sqrt(px * px + py * py + pz * pz)) * mr;
+          if (solid > d[b] && (!onlyIfAir || d[b] < 0) && mat[b] !== MAT.BEDROCK) {
+            d[b] = solid;
+            if (solid > 0) mat[b] = matId;
+          }
+        }
+      }
+    }
+  }
+
+  // 水平旋转椭球雕刻（用于裂谷、石桥峡谷、双拱厅等非轴对齐空间模板）
+  genCarveOrientedEllipsoid(cx, cy, cz, rx, ry, rz, yaw = 0, floorY = null) {
+    const cs = Math.cos(yaw), sn = Math.sin(yaw);
+    const maxR = Math.max(rx, rz);
+    const i0 = Math.max(1, Math.floor(cx - maxR - 1)), i1 = Math.min(this.W - 1, Math.ceil(cx + maxR + 1));
+    const j0 = Math.max(1, Math.floor(cy - ry - 1)), j1 = Math.min(this.H - 1, Math.ceil(cy + ry + 1));
+    const k0 = Math.max(1, Math.floor(cz - maxR - 1)), k1 = Math.min(this.D - 1, Math.ceil(cz + maxR + 1));
+    const mr = Math.min(rx, ry, rz);
+    const d = this.d;
+    for (let j = j0; j <= j1; j++) {
+      const py = (j - cy) / ry;
+      for (let k = k0; k <= k1; k++) {
+        const dz = k - cz;
+        let b = this.idx(i0, j, k);
+        for (let i = i0; i <= i1; i++, b++) {
+          const dx = i - cx;
+          const lx = (dx * cs + dz * sn) / rx;
+          const lz = (-dx * sn + dz * cs) / rz;
+          let sd = (Math.sqrt(lx * lx + py * py + lz * lz) - 1) * mr;
+          if (floorY !== null) sd = Math.max(sd, floorY - j);
+          if (sd < d[b]) d[b] = sd;
+        }
+      }
+    }
+  }
+
+  // 实体岩柱/石桥/拱肋/斜晶梁（支持平顶桥面裁切）
+  genAddCapsule(ax, ay, az, bx, by, bz, r, matId = MAT.ROCK, onlyIfAir = false, flatTopY = null) {
+    const i0 = Math.max(1, Math.floor(Math.min(ax, bx) - r - 1)), i1 = Math.min(this.W - 1, Math.ceil(Math.max(ax, bx) + r + 1));
+    const j0 = Math.max(1, Math.floor(Math.min(ay, by) - r - 1)), j1 = Math.min(this.H - 1, Math.ceil(Math.max(ay, by) + r + 1));
+    const k0 = Math.max(1, Math.floor(Math.min(az, bz) - r - 1)), k1 = Math.min(this.D - 1, Math.ceil(Math.max(az, bz) + r + 1));
+    const d = this.d, mat = this.mat;
+    for (let j = j0; j <= j1; j++) {
+      for (let k = k0; k <= k1; k++) {
+        let b = this.idx(i0, j, k);
+        for (let i = i0; i <= i1; i++, b++) {
+          if (mat[b] === MAT.BEDROCK) continue;
+          let solid = r - distToSegment(i, j, k, ax, ay, az, bx, by, bz);
+          if (flatTopY !== null) solid = Math.min(solid, flatTopY - j);
           if (solid > d[b] && (!onlyIfAir || d[b] < 0)) {
             d[b] = solid;
             if (solid > 0) mat[b] = matId;
+          }
+        }
+      }
+    }
+  }
+
+  // 实体台地/悬挑岩棚/半月露台（angleSpan = [a0, a1] 时仅生成扇形/半月岩棚）
+  genAddDisk(cx, cy, cz, rx, rz, halfThick, yaw = 0, matId = MAT.ROCK, angleSpan = null, innerFrac = 0) {
+    const cs = Math.cos(yaw), sn = Math.sin(yaw);
+    const maxR = Math.max(rx, rz);
+    const i0 = Math.max(1, Math.floor(cx - maxR - 1)), i1 = Math.min(this.W - 1, Math.ceil(cx + maxR + 1));
+    const j0 = Math.max(1, Math.floor(cy - halfThick - 1)), j1 = Math.min(this.H - 1, Math.ceil(cy + halfThick + 1));
+    const k0 = Math.max(1, Math.floor(cz - maxR - 1)), k1 = Math.min(this.D - 1, Math.ceil(cz + maxR + 1));
+    const mr = Math.min(rx, rz);
+    const d = this.d, mat = this.mat;
+    for (let j = j0; j <= j1; j++) {
+      const vd = halfThick - Math.abs(j - cy);
+      if (vd <= -1.2) continue;
+      for (let k = k0; k <= k1; k++) {
+        const dz = k - cz;
+        let b = this.idx(i0, j, k);
+        for (let i = i0; i <= i1; i++, b++) {
+          if (mat[b] === MAT.BEDROCK) continue;
+          const dx = i - cx;
+          const lx = (dx * cs + dz * sn) / rx;
+          const lz = (-dx * sn + dz * cs) / rz;
+          const rr = Math.hypot(lx, lz);
+          if (rr > 1.15) continue;
+          let radSolid = (1 - rr) * mr;
+          if (innerFrac > 0) {
+            radSolid = Math.min(radSolid, (rr - innerFrac) * mr);
+          }
+          if (angleSpan) {
+            const ang = Math.atan2(lz, lx);
+            let da = ang - angleSpan[0];
+            while (da < -Math.PI) da += Math.PI * 2;
+            while (da > Math.PI) da -= Math.PI * 2;
+            const halfSpan = angleSpan[1];
+            const angEdge = (halfSpan - Math.abs(da)) * Math.max(1.2, rr * mr);
+            radSolid = Math.min(radSolid, angEdge);
+          }
+          const solid = Math.min(radSolid, vd);
+          if (solid > d[b]) {
+            d[b] = solid;
+            if (solid > 0) mat[b] = matId;
+          }
+        }
+      }
+    }
+  }
+
+  // 变截面可步行矿道（支持入口漏斗 -> 中段压缩 -> 出口宽阔揭示拱的呼吸节奏）
+  genCarveShapedTunnel(ax, ay, az, bx, by, bz, r0, r1, withBridge = false, bridgeOnly = false) {
+    const rMax = Math.max(r0, r1);
+    const i0 = Math.max(1, Math.floor(Math.min(ax, bx) - rMax - 1)), i1 = Math.min(this.W - 1, Math.ceil(Math.max(ax, bx) + rMax + 1));
+    const j0 = Math.max(1, Math.floor(Math.min(ay, by) - rMax - 3)), j1 = Math.min(this.H - 1, Math.ceil(Math.max(ay, by) + rMax + 1));
+    const k0 = Math.max(1, Math.floor(Math.min(az, bz) - rMax - 1)), k1 = Math.min(this.D - 1, Math.ceil(Math.max(az, bz) + rMax + 1));
+    const dx = bx - ax, dy = by - ay, dz = bz - az;
+    const len2 = dx * dx + dy * dy + dz * dz || 1;
+    const d = this.d, mat = this.mat;
+    // 保持地板沿固定基准偏置平缓过渡，只让拱顶和两侧岩壁做“压缩-释放”呼吸变化，杜绝地板额外变陡！
+    const floorOff = Math.min(r0, r1) * 0.54;
+    for (let j = j0; j <= j1; j++) {
+      for (let k = k0; k <= k1; k++) {
+        let b = this.idx(i0, j, k);
+        for (let i = i0; i <= i1; i++, b++) {
+          let t = ((i - ax) * dx + (j - ay) * dy + (k - az) * dz) / len2;
+          if (t < 0) t = 0;
+          else if (t > 1) t = 1;
+          const r = r0 + (r1 - r0) * t;
+          const px = ax + dx * t, py = ay + dy * t, pz = az + dz * t;
+          const floorY = py - floorOff;
+          const deckR = r * 0.94;
+          if ((withBridge || bridgeOnly) && mat[b] !== MAT.BEDROCK) {
+            const hdist = Math.hypot(i - px, k - pz);
+            if (hdist <= deckR && j <= floorY + 0.15 && j >= floorY - 2.35) {
+              const radial = clamp((deckR - hdist) / 0.85, 0, 1);
+              const depth = clamp((j - (floorY - 2.35)) / 0.75, 0, 1);
+              const bridge = Math.min(2.2, (floorY - j + 0.55) * radial * depth);
+              if (bridge > d[b]) {
+                d[b] = bridge;
+                if (bridge > 0) mat[b] = MAT.ROCK;
+              }
+            }
+          }
+          if (!bridgeOnly) {
+            const dist = Math.hypot(i - px, j - py, k - pz);
+            const sd = Math.max(dist - r, floorY - j);
+            if (sd < d[b]) d[b] = sd;
           }
         }
       }
@@ -453,8 +1381,8 @@ export class World {
     return n;
   }
 
-  // 以玩家为中心重算流场
-  updateFlow(px, py, pz) {
+  // 以目标点为中心重算流场（敌人寻路 / 撤离路径）
+  updateFlow(px, py, pz, maxDist = MAXD) {
     const dist = this.navDist, q = this.queue;
     dist.fill(32767);
     const start = this.findNode(px, py, pz, 3, 2);
@@ -465,7 +1393,7 @@ export class World {
     while (head < tail) {
       const cur = q[head++];
       const cd = dist[cur];
-      if (cd >= MAXD) continue;
+      if (cd >= maxDist) continue;
       const n = this._neighbors(cur);
       for (let a = 0; a < n; a++) {
         const b = this._nb[a];
@@ -476,6 +1404,71 @@ export class World {
       }
     }
     return start;
+  }
+
+  // 严格对称双向可步行连通校验（仅允许 |Δy| <= 1，杜绝“能跳下却爬不回撤离点”的假连通！）
+  computeWalkableBFS(px, py, pz, { maxSteps = 560, treatDirtAsOpen = false } = {}) {
+    const dist = this.navDist, q = this.queue;
+    dist.fill(32767);
+    const sx = this.sx, sz = this.sz, sy = this.syStride;
+    const W = this.W, H = this.H, D = this.D;
+    const d = this.d, nav = this.nav, mat = this.mat;
+
+    const isOpen = (b) => d[b] < -0.25 || (treatDirtAsOpen && mat[b] === MAT.DIRT);
+    const isSolidFloor = (b) => d[b] > 0 && (!treatDirtAsOpen || mat[b] !== MAT.DIRT);
+    const canStand = (b, j) => {
+      if (j < 2 || j > H - 2) return false;
+      if (!treatDirtAsOpen) return nav[b] === 1;
+      if (nav[b] === 1) return true;
+      if (!(isOpen(b) && isOpen(b + sy))) return false;
+      if (isSolidFloor(b - sy) || isSolidFloor(b - 2 * sy)) return true;
+      // 压实土堵点被挖穿后，玩家脚下踩的是压实土下方的实心基岩/岩层
+      if (mat[b] === MAT.DIRT && j >= 4 && isSolidFloor(b - 3 * sy)) return true;
+      return false;
+    };
+
+    const start = this.findNode(px, py, pz, 4, 3);
+    if (start < 0) return { start: -1, count: 0 };
+    let head = 0, tail = 0;
+    dist[start] = 0;
+    q[tail++] = start;
+    const dirs = [
+      [1, 0], [-1, 0], [0, 1], [0, -1],
+      [1, 1], [1, -1], [-1, 1], [-1, -1],
+    ];
+    while (head < tail) {
+      const cur = q[head++];
+      const cd = dist[cur];
+      if (cd >= maxSteps) continue;
+      const i = cur % sx;
+      const t = (cur - i) / sx;
+      const k = t % sz;
+      const j = (t - k) / sz;
+      for (let qd = 0; qd < 8; qd++) {
+        const dx = dirs[qd][0], dz = dirs[qd][1];
+        const ni = i + dx, nk = k + dz;
+        if (ni < 2 || nk < 2 || ni > W - 2 || nk > D - 2) continue;
+        // 对角移动要求至少一侧拐角非实心阻挡
+        if (dx !== 0 && dz !== 0) {
+          const c1 = i + dx + sx * (k + sz * j);
+          const c2 = i + sx * (k + dz + sz * j);
+          if (!isOpen(c1) && !isOpen(c2)) continue;
+        }
+        const base = ni + sx * (nk + sz * j);
+        // 严格对称 |Δy| <= 1：能走下去就一定能走回来！
+        for (let dy = -1; dy <= 1; dy++) {
+          const nj = j + dy;
+          const nb = base + dy * sy;
+          if (dist[nb] !== 32767) continue;
+          if (canStand(nb, nj)) {
+            dist[nb] = cd + 1;
+            q[tail++] = nb;
+            break;
+          }
+        }
+      }
+    }
+    return { start, count: tail };
   }
 
   // 流场下一步节点；无路返回 -1
@@ -523,6 +1516,16 @@ export class World {
     const g = new Uint8Array(this._cap);
     g.set(this._glow);
     this._glow = g;
+    const mt = new Uint8Array(this._cap * 2);
+    mt.set(this._mat);
+    this._mat = mt;
+  }
+
+  // 快速整数体素查询（供 3D 锥形 SDF AO 多点采样，比三线性 sample 快 4 倍）
+  _dAt(x, y, z) {
+    const i = x | 0, j = y | 0, k = z | 0;
+    if (i < 0 || j < 0 || k < 0 || i > this.W || j > this.H || k > this.D) return 2.5;
+    return this.d[i + this.sx * (k + this.sz * j)];
   }
 
   meshChunk(cx, cy, cz) {
@@ -530,7 +1533,7 @@ export class World {
     const d = this.d, mat = this.mat;
     const i0 = cx * CH, j0 = cy * CH, k0 = cz * CH;
     const i1 = Math.min(i0 + CH, this.W), j1 = Math.min(j0 + CH, this.H), k1 = Math.min(k0 + CH, this.D);
-    const ev = this._ev, ec = this._ec, eg = this._eg;
+    const ev = this._ev, ec = this._ec, eg = this._eg, em = this._em;
     const biome = this.biome;
     const noise = this.noise;
     let n = 0;
@@ -539,6 +1542,53 @@ export class World {
     const cornerBase = new Int32Array(8);
     for (let c = 0; c < 8; c++) cornerBase[c] = COFF[c][0] + sx * COFF[c][2] + sy * COFF[c][1];
     const A = biome.rockA, B = biome.rockB, Cc = biome.rockC;
+    const m01 = [0, 0, 0], m12 = [0, 0, 0], m20 = [0, 0, 0];
+    const SPLIT2 = 0.36; // 边长 > 0.60m 时对称细分 + 平滑淡入置换，数学上 100% 消除跨体素 T 型裂缝
+    const emitTri = (
+      x0, y0, z0, r0, g0, b0, gl0, mt0,
+      x1, y1, z1, r1, g1, b1, gl1, mt1,
+      x2, y2, z2, r2, g2, b2, gl2, mt2
+    ) => {
+      if (n + 3 > this._cap) this._grow();
+      const P = this._pos, C8 = this._col, G8 = this._glow, M8 = this._mat;
+      const o = n * 3;
+      P[o] = x0; P[o + 1] = y0; P[o + 2] = z0;
+      P[o + 3] = x1; P[o + 4] = y1; P[o + 5] = z1;
+      P[o + 6] = x2; P[o + 7] = y2; P[o + 8] = z2;
+      C8[o] = r0; C8[o + 1] = g0; C8[o + 2] = b0;
+      C8[o + 3] = r1; C8[o + 4] = g1; C8[o + 5] = b1;
+      C8[o + 6] = r2; C8[o + 7] = g2; C8[o + 8] = b2;
+      G8[n] = gl0; G8[n + 1] = gl1; G8[n + 2] = gl2;
+      const mo = n * 2;
+      M8[mo] = mt0 >> 8; M8[mo + 1] = mt0 & 255;
+      M8[mo + 2] = mt1 >> 8; M8[mo + 3] = mt1 & 255;
+      M8[mo + 4] = mt2 >> 8; M8[mo + 5] = mt2 & 255;
+      n += 3;
+    };
+    const projectMid = (xa, ya, za, xb, yb, zb, l2, out) => {
+      let mx = (xa + xb) * 0.5, my = (ya + yb) * 0.5, mz = (za + zb) * 0.5;
+      // 阈值边界处位移权重 w 连续归零，杜绝任何浮点误差引发的 T-junction 细缝
+      const w = clamp((l2 - SPLIT2) / 0.26, 0, 1);
+      if (w > 1e-4) {
+        const dv = this.sample(mx, my, mz);
+        const h = 0.42;
+        const dgx = this.sample(mx + h, my, mz) - this.sample(mx - h, my, mz);
+        const dgy = this.sample(mx, my + h, mz) - this.sample(mx, my - h, mz);
+        const dgz = this.sample(mx, my, mz + h) - this.sample(mx, my, mz - h);
+        const gl2 = dgx * dgx + dgy * dgy + dgz * dgz;
+        if (gl2 > 1e-4) {
+          const invL = 1 / Math.sqrt(gl2);
+          const gradMag = Math.sqrt(gl2) / (2 * h);
+          const step = clamp(dv / Math.max(0.2, gradMag), -0.22, 0.22);
+          const chip = noise.noise3(mx * 1.45, my * 1.45, mz * 1.45) * 0.08 + (0.5 - Math.abs(noise.noise3(mx * 2.9 + 13, my * 2.9, mz * 2.9))) * 0.06;
+          const tot = (step + chip) * w;
+          mx -= dgx * invL * tot;
+          my -= dgy * invL * tot;
+          mz -= dgz * invL * tot;
+        }
+      }
+      out[0] = mx; out[1] = my; out[2] = mz;
+    };
 
     for (let k = k0; k < k1; k++) {
       for (let j = j0; j < j1; j++) {
@@ -553,9 +1603,24 @@ export class World {
           if (ci === 0 || ci === 255) continue;
           const bits = edgeTable[ci];
           for (let c = 0; c < 8; c++) cm[c] = mat[base + cornerBase[c]];
+          // 单元内统一梯度（指向实体内部），用于面法线校正与 3D 锥形 SDF AO
+          const gx = cd[1] + cd[3] + cd[5] + cd[7] - cd[0] - cd[2] - cd[4] - cd[6];
+          const gy = cd[2] + cd[3] + cd[6] + cd[7] - cd[0] - cd[1] - cd[4] - cd[5];
+          const gz = cd[4] + cd[5] + cd[6] + cd[7] - cd[0] - cd[1] - cd[2] - cd[3];
+          const gLen = Math.hypot(gx, gy, gz) || 1;
+          const onx = -gx / gLen, ony = -gy / gLen, onz = -gz / gLen; // 指向空气的近似法线
+          // 切向量（用于水平切向遮蔽采样）
+          const tLen = Math.hypot(onz, onx) || 1;
+          const tx = -onz / tLen, tz = onx / tLen;
+          const cAvg = (cd[0] + cd[1] + cd[2] + cd[3] + cd[4] + cd[5] + cd[6] + cd[7]) * 0.125;
+
           for (let e = 0; e < 12; e++) {
             if (!(bits & (1 << e))) continue;
-            const a = EA[e], b = EB[e];
+            const a0 = EA[e], b0 = EB[e];
+            const ca0 = COFF[a0], cb0 = COFF[b0];
+            // 规范化边端点方向（世界坐标升序），确保相邻体素对同一网格边算出完全按位一致的交点
+            const flip = (ca0[0] + ca0[1] * 2 + ca0[2] * 4) > (cb0[0] + cb0[1] * 2 + cb0[2] * 4);
+            const a = flip ? b0 : a0, b = flip ? a0 : b0;
             const da = cd[a], db = cd[b];
             let t = da / (da - db);
             if (!(t >= 0 && t <= 1)) t = 0.5;
@@ -578,27 +1643,40 @@ export class World {
               r = A[0] + (B[0] - A[0]) * tt;
               g = A[1] + (B[1] - A[1]) * tt;
               bl = A[2] + (B[2] - A[2]) * tt;
-              const hi = n2 * n2 * 0.55;
+              const hi = n2 * n2 * 0.58;
               r += (Cc[0] - r) * hi;
               g += (Cc[1] - g) * hi;
               bl += (Cc[2] - bl) * hi;
-              const sh = 0.8 + 0.32 * n3;
+              const sh = 0.8 + 0.34 * n3;
               r *= sh; g *= sh; bl *= sh;
             } else {
-              const sh = 0.86 + 0.28 * (noise.noise3(x * 0.8, y * 0.8, z * 0.8) * 0.5 + 0.5);
+              const sh = 0.88 + 0.26 * (noise.noise3(x * 0.8, y * 0.8, z * 0.8) * 0.5 + 0.5);
               r = info.color[0] * sh;
               g = info.color[1] * sh;
               bl = info.color[2] * sh;
             }
-            ec[e * 3] = r;
-            ec[e * 3 + 1] = g;
-            ec[e * 3 + 2] = bl;
+            // 5 探针多半径 3D 锥形 SDF 环境光遮蔽（零运行时 GPU 开销，墙角/拱顶/掘进洞口极具立体阴影！）
+            const s1 = this._dAt(x + onx * 1.35 + 0.5, y + ony * 1.35 + 0.5, z + onz * 1.35 + 0.5);
+            const s2 = this._dAt(x + onx * 2.9 + 0.5, y + ony * 2.9 + 0.5, z + onz * 2.9 + 0.5);
+            const s3 = this._dAt(x + onx * 1.0 + 0.5, y + (ony * 0.5 + 0.85) * 2.2 + 0.5, z + onz * 1.0 + 0.5);
+            const s4 = this._dAt(x + (onx + tx * 0.75) * 1.7 + 0.5, y + ony * 1.4 + 0.5, z + (onz + tz * 0.75) * 1.7 + 0.5);
+            const s5 = this._dAt(x + (onx - tx * 0.75) * 1.7 + 0.5, y + ony * 1.4 + 0.5, z + (onz - tz * 0.75) * 1.7 + 0.5);
+            const occ =
+              (clamp((s1 + 0.9) * 0.42, 0, 1) * 0.28 +
+               clamp((s2 + 1.2) * 0.34, 0, 1) * 0.22 +
+               clamp((s3 + 1.0) * 0.38, 0, 1) * 0.20 +
+               clamp((s4 + 0.9) * 0.40, 0, 1) * 0.15 +
+               clamp((s5 + 0.9) * 0.40, 0, 1) * 0.15);
+            const cavity = clamp(0.95 - cAvg * 0.12, 0.68, 1.06);
+            const sdfAo = clamp(1.12 - occ * 0.64, 0.36, 1.08) * cavity;
+            const slopeTint = 0.86 + ony * 0.18;
+            const ao = m === MAT.ROCK || m === MAT.HARD || m === MAT.DIRT ? clamp(sdfAo * slopeTint, 0.34, 1.12) : 0.84 + sdfAo * 0.2;
+            ec[e * 3] = r * ao;
+            ec[e * 3 + 1] = g * ao;
+            ec[e * 3 + 2] = bl * ao;
             eg[e] = info.glow;
+            em[e] = (m === MAT.PLATFORM || m === MAT.DIRT ? 0xff00 : 0) | (m === MAT.GOLD || m === MAT.MAGNITE ? 0x00ff : 0);
           }
-          // 实体方向（指向 d 增大）
-          const gx = cd[1] + cd[3] + cd[5] + cd[7] - cd[0] - cd[2] - cd[4] - cd[6];
-          const gy = cd[2] + cd[3] + cd[6] + cd[7] - cd[0] - cd[1] - cd[4] - cd[5];
-          const gz = cd[4] + cd[5] + cd[6] + cd[7] - cd[0] - cd[1] - cd[2] - cd[3];
           const ti = ci << 4;
           for (let q = 0; triTable[ti + q] !== -1; q += 3) {
             let a = triTable[ti + q], b = triTable[ti + q + 1], c = triTable[ti + q + 2];
@@ -612,20 +1690,59 @@ export class World {
               b = c;
               c = tmp;
             }
-            if (n + 3 > this._cap) this._grow();
-            const P = this._pos, C8 = this._col, G8 = this._glow;
-            const o = n * 3;
-            P[o] = ax; P[o + 1] = ay; P[o + 2] = az;
-            P[o + 3] = ev[b * 3]; P[o + 4] = ev[b * 3 + 1]; P[o + 5] = ev[b * 3 + 2];
-            P[o + 6] = ev[c * 3]; P[o + 7] = ev[c * 3 + 1]; P[o + 8] = ev[c * 3 + 2];
-            for (let v = 0; v < 3; v++) {
-              const e = v === 0 ? a : v === 1 ? b : c;
-              C8[o + v * 3] = clamp(ec[e * 3] * 255, 0, 255);
-              C8[o + v * 3 + 1] = clamp(ec[e * 3 + 1] * 255, 0, 255);
-              C8[o + v * 3 + 2] = clamp(ec[e * 3 + 2] * 255, 0, 255);
-              G8[n + v] = clamp(eg[e] * 127, 0, 255);
+            const x0 = ev[a * 3], y0 = ev[a * 3 + 1], z0 = ev[a * 3 + 2];
+            const x1 = ev[b * 3], y1 = ev[b * 3 + 1], z1 = ev[b * 3 + 2];
+            const x2 = ev[c * 3], y2 = ev[c * 3 + 1], z2 = ev[c * 3 + 2];
+            const r0 = clamp(ec[a * 3] * 255, 0, 255), g0 = clamp(ec[a * 3 + 1] * 255, 0, 255), b0 = clamp(ec[a * 3 + 2] * 255, 0, 255);
+            const r1 = clamp(ec[b * 3] * 255, 0, 255), g1 = clamp(ec[b * 3 + 1] * 255, 0, 255), b1 = clamp(ec[b * 3 + 2] * 255, 0, 255);
+            const r2 = clamp(ec[c * 3] * 255, 0, 255), g2 = clamp(ec[c * 3 + 1] * 255, 0, 255), b2 = clamp(ec[c * 3 + 2] * 255, 0, 255);
+            const gl0 = clamp(eg[a] * 127, 0, 255), gl1 = clamp(eg[b] * 127, 0, 255), gl2 = clamp(eg[c] * 127, 0, 255);
+            const mt0 = em[a], mt1 = em[b], mt2 = em[c];
+
+            const l01 = (x1 - x0) ** 2 + (y1 - y0) ** 2 + (z1 - z0) ** 2;
+            const l12 = (x2 - x1) ** 2 + (y2 - y1) ** 2 + (z2 - z1) ** 2;
+            const l20 = (x0 - x2) ** 2 + (y0 - y2) ** 2 + (z0 - z2) ** 2;
+            const mask = (l01 > SPLIT2 ? 1 : 0) | (l12 > SPLIT2 ? 2 : 0) | (l20 > SPLIT2 ? 4 : 0);
+
+            if (mask === 0) {
+              emitTri(x0, y0, z0, r0, g0, b0, gl0, mt0, x1, y1, z1, r1, g1, b1, gl1, mt1, x2, y2, z2, r2, g2, b2, gl2, mt2);
+              continue;
             }
-            n += 3;
+            if (mask & 1) projectMid(x0, y0, z0, x1, y1, z1, l01, m01);
+            if (mask & 2) projectMid(x1, y1, z1, x2, y2, z2, l12, m12);
+            if (mask & 4) projectMid(x2, y2, z2, x0, y0, z0, l20, m20);
+            const avgM = (p, q) => ((((p >> 8) + (q >> 8)) >> 1) << 8) | (((p & 255) + (q & 255)) >> 1);
+            const r01 = (r0 + r1) >> 1, g01 = (g0 + g1) >> 1, b01 = (b0 + b1) >> 1, gl01 = (gl0 + gl1) >> 1, mt01 = avgM(mt0, mt1);
+            const r12 = (r1 + r2) >> 1, g12 = (g1 + g2) >> 1, b12 = (b1 + b2) >> 1, gl12 = (gl1 + gl2) >> 1, mt12 = avgM(mt1, mt2);
+            const r20 = (r2 + r0) >> 1, g20 = (g2 + g0) >> 1, b20 = (b2 + b0) >> 1, gl20 = (gl2 + gl0) >> 1, mt20 = avgM(mt2, mt0);
+
+            if (mask === 7) {
+              emitTri(x0, y0, z0, r0, g0, b0, gl0, mt0, m01[0], m01[1], m01[2], r01, g01, b01, gl01, mt01, m20[0], m20[1], m20[2], r20, g20, b20, gl20, mt20);
+              emitTri(m01[0], m01[1], m01[2], r01, g01, b01, gl01, mt01, x1, y1, z1, r1, g1, b1, gl1, mt1, m12[0], m12[1], m12[2], r12, g12, b12, gl12, mt12);
+              emitTri(m20[0], m20[1], m20[2], r20, g20, b20, gl20, mt20, m12[0], m12[1], m12[2], r12, g12, b12, gl12, mt12, x2, y2, z2, r2, g2, b2, gl2, mt2);
+              emitTri(m01[0], m01[1], m01[2], r01, g01, b01, gl01, mt01, m12[0], m12[1], m12[2], r12, g12, b12, gl12, mt12, m20[0], m20[1], m20[2], r20, g20, b20, gl20, mt20);
+            } else if (mask === 1) {
+              emitTri(x0, y0, z0, r0, g0, b0, gl0, mt0, m01[0], m01[1], m01[2], r01, g01, b01, gl01, mt01, x2, y2, z2, r2, g2, b2, gl2, mt2);
+              emitTri(m01[0], m01[1], m01[2], r01, g01, b01, gl01, mt01, x1, y1, z1, r1, g1, b1, gl1, mt1, x2, y2, z2, r2, g2, b2, gl2, mt2);
+            } else if (mask === 2) {
+              emitTri(x0, y0, z0, r0, g0, b0, gl0, mt0, x1, y1, z1, r1, g1, b1, gl1, mt1, m12[0], m12[1], m12[2], r12, g12, b12, gl12, mt12);
+              emitTri(x0, y0, z0, r0, g0, b0, gl0, mt0, m12[0], m12[1], m12[2], r12, g12, b12, gl12, mt12, x2, y2, z2, r2, g2, b2, gl2, mt2);
+            } else if (mask === 4) {
+              emitTri(x0, y0, z0, r0, g0, b0, gl0, mt0, x1, y1, z1, r1, g1, b1, gl1, mt1, m20[0], m20[1], m20[2], r20, g20, b20, gl20, mt20);
+              emitTri(x1, y1, z1, r1, g1, b1, gl1, mt1, x2, y2, z2, r2, g2, b2, gl2, mt2, m20[0], m20[1], m20[2], r20, g20, b20, gl20, mt20);
+            } else if (mask === 3) {
+              emitTri(m01[0], m01[1], m01[2], r01, g01, b01, gl01, mt01, x1, y1, z1, r1, g1, b1, gl1, mt1, m12[0], m12[1], m12[2], r12, g12, b12, gl12, mt12);
+              emitTri(x0, y0, z0, r0, g0, b0, gl0, mt0, m01[0], m01[1], m01[2], r01, g01, b01, gl01, mt01, x2, y2, z2, r2, g2, b2, gl2, mt2);
+              emitTri(m01[0], m01[1], m01[2], r01, g01, b01, gl01, mt01, m12[0], m12[1], m12[2], r12, g12, b12, gl12, mt12, x2, y2, z2, r2, g2, b2, gl2, mt2);
+            } else if (mask === 5) {
+              emitTri(x0, y0, z0, r0, g0, b0, gl0, mt0, m01[0], m01[1], m01[2], r01, g01, b01, gl01, mt01, m20[0], m20[1], m20[2], r20, g20, b20, gl20, mt20);
+              emitTri(m01[0], m01[1], m01[2], r01, g01, b01, gl01, mt01, x1, y1, z1, r1, g1, b1, gl1, mt1, m20[0], m20[1], m20[2], r20, g20, b20, gl20, mt20);
+              emitTri(x1, y1, z1, r1, g1, b1, gl1, mt1, x2, y2, z2, r2, g2, b2, gl2, mt2, m20[0], m20[1], m20[2], r20, g20, b20, gl20, mt20);
+            } else {
+              emitTri(m20[0], m20[1], m20[2], r20, g20, b20, gl20, mt20, m12[0], m12[1], m12[2], r12, g12, b12, gl12, mt12, x2, y2, z2, r2, g2, b2, gl2, mt2);
+              emitTri(x0, y0, z0, r0, g0, b0, gl0, mt0, x1, y1, z1, r1, g1, b1, gl1, mt1, m12[0], m12[1], m12[2], r12, g12, b12, gl12, mt12);
+              emitTri(x0, y0, z0, r0, g0, b0, gl0, mt0, m12[0], m12[1], m12[2], r12, g12, b12, gl12, mt12, m20[0], m20[1], m20[2], r20, g20, b20, gl20, mt20);
+            }
           }
         }
       }
@@ -635,6 +1752,7 @@ export class World {
     geo.setAttribute('position', new THREE.BufferAttribute(this._pos.slice(0, n * 3), 3));
     geo.setAttribute('color', new THREE.BufferAttribute(this._col.slice(0, n * 3), 3, true));
     geo.setAttribute('aGlow', new THREE.BufferAttribute(this._glow.slice(0, n), 1, true));
+    geo.setAttribute('aMat', new THREE.BufferAttribute(this._mat.slice(0, n * 2), 2, true));
     const center = new THREE.Vector3(i0 + CH * 0.5, j0 + CH * 0.5, k0 + CH * 0.5);
     geo.boundingSphere = new THREE.Sphere(center, CH * 0.9 + 1);
     geo.boundingBox = new THREE.Box3(
@@ -665,6 +1783,8 @@ export class World {
     } else {
       const mesh = new THREE.Mesh(geo, this.material);
       mesh.matrixAutoUpdate = false;
+      mesh.castShadow = true;
+      mesh.receiveShadow = true;
       this.chunkMeshes[cIdx] = mesh;
       this.group.add(mesh);
     }

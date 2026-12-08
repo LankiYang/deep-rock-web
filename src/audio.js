@@ -16,6 +16,8 @@ export class AudioSys {
     this.nextBeat = 0;
     this.beat = 0;
     this.enabled = true;
+    this.muted = false;
+    this.bossMode = false;
   }
 
   init() {
@@ -36,7 +38,7 @@ export class AudioSys {
     }
     const c = this.ctx;
     this.master = c.createGain();
-    this.master.gain.value = this.vol;
+    this.master.gain.value = this.muted ? 0 : this.vol;
     const comp = c.createDynamicsCompressor();
     comp.threshold.value = -14;
     comp.ratio.value = 6;
@@ -58,7 +60,13 @@ export class AudioSys {
 
   setVolume(v) {
     this.vol = v;
-    if (this.master) this.master.gain.value = v;
+    if (this.master) this.master.gain.value = this.muted ? 0 : v;
+  }
+
+  toggleMute() {
+    this.muted = !this.muted;
+    if (this.master) this.master.gain.value = this.muted ? 0 : this.vol;
+    return this.muted;
   }
 
   setMusicVolume(v) {
@@ -68,10 +76,11 @@ export class AudioSys {
 
   setListener(x, y, z, rx, rz) {
     const l = this.listener;
-    l.x = x; l.y = y; l.z = z; l.rx = rx; l.rz = rz;
+    const len = Math.hypot(rx, rz) || 1;
+    l.x = x; l.y = y; l.z = z; l.rx = rx / len; l.rz = rz / len;
   }
 
-  // 输出节点：带声像与距离衰减
+  // 输出节点：带真实左右声像与距离衰减
   _out(opts) {
     const c = this.ctx;
     const g = c.createGain();
@@ -82,11 +91,11 @@ export class AudioSys {
       const dx = opts.pos.x - l.x, dy = opts.pos.y - l.y, dz = opts.pos.z - l.z;
       const dist = Math.hypot(dx, dy, dz);
       const ref = opts.ref || 6;
-      vol *= ref / (ref + dist * dist * 0.12);
+      vol *= ref / (ref + dist * dist * 0.11);
       if (dist > 0.5) {
-        // 右向量 = (rz, 0, -rx)
-        pan = (dx * l.rz - dz * l.rx) / dist;
-        pan = Math.max(-0.9, Math.min(0.9, pan));
+        // (rx, 0, rz) 为归一化相机右向量，直接点积得到左右声像
+        pan = (dx * l.rx + dz * l.rz) / dist;
+        pan = Math.max(-0.92, Math.min(0.92, pan));
       }
       if (vol < 0.01) return null;
     }
@@ -266,15 +275,19 @@ export class AudioSys {
         if (b % 2 === 0) {
           this._tone(this.musicGain, t, step * 1.6, { type: 'sawtooth', f0: f, peak: 0.1 * I, curve: 'lin' });
         }
-        // 紧张感琶音
-        if (I > 0.55 && b % 2 === 1) {
-          const arp = [220, 261.6, 329.6, 293.7];
-          this._tone(this.musicGain, t, step * 0.9, { type: 'square', f0: arp[(this.beat >> 1) % arp.length] * 2, peak: 0.035 * I });
+        // 紧张感暗黑合成器琶音（Boss / 撤离模式升八度与切分）
+        if (I > 0.48 && (b % 2 === 1 || this.bossMode)) {
+          const arp = this.bossMode ? [220, 261.6, 311.1, 329.6, 440, 329.6, 311.1, 261.6] : [220, 261.6, 329.6, 293.7];
+          this._tone(this.musicGain, t, step * 0.82, { type: this.bossMode ? 'sawtooth' : 'square', f0: arp[(this.beat >> (this.bossMode ? 0 : 1)) % arp.length] * (this.bossMode ? 1.5 : 2), peak: (this.bossMode ? 0.048 : 0.036) * I });
         }
-      } else if (Math.random() < 0.05) {
-        // 洞穴滴水
-        const f = 900 + Math.random() * 1400;
-        this._tone(this.musicGain, t, 0.25, { type: 'sine', f0: f, f1: f * 0.6, peak: 0.05 });
+        if (this.bossMode && b % 8 === 0) {
+          this._tone(this.musicGain, t, step * 3.5, { type: 'sawtooth', f0: 110, f1: 103.8, peak: 0.08 * I, curve: 'lin' });
+        }
+      } else if (Math.random() < 0.055) {
+        // 洞穴滴水与深岩回响
+        const f = 820 + Math.random() * 1450;
+        this._tone(this.musicGain, t, 0.28, { type: 'sine', f0: f, f1: f * 0.58, peak: 0.05 });
+        this._tone(this.musicGain, t + 0.14, 0.2, { type: 'sine', f0: f * 0.96, f1: f * 0.55, peak: 0.018 });
       }
       this.beat++;
       this.nextBeat += step;
@@ -294,6 +307,8 @@ const GAP = {
   beep: 0.08,
   sentry: 0.05,
   flameTick: 0.08,
+  boscoShot: 0.07,
+  boscoLaser: 0.12,
 };
 
 // 音效配方
@@ -497,5 +512,76 @@ const SOUNDS = {
   },
   zip(a, o, t, p) {
     a._noise(o, t, 0.3, { type: 'bandpass', f0: 2400, f1: 1200, q: 4, peak: 0.16, curve: 'lin' });
+  },
+  // ROCK AND STONE! 铜管号角五度和弦 + 十字镐金属鸣响
+  rockAndStone(a, o, t, p) {
+    const root = 146.8 * (0.97 + Math.random() * 0.06);
+    [root, root * 1.5, root * 2].forEach((f, i) => {
+      a._tone(o, t + i * 0.035, 0.68, { type: 'sawtooth', f0: f, f1: f * 1.015, a: 0.04, peak: 0.16 - i * 0.03, curve: 'lin' });
+    });
+    a._tone(o, t + 0.06, 0.35, { type: 'triangle', f0: 2600 * p, f1: 2150, peak: 0.16 });
+    a._tone(o, t + 0.18, 0.45, { type: 'triangle', f0: root * 3, peak: 0.12 });
+  },
+  powerAttack(a, o, t, p) {
+    a._noise(o, t, 0.35, { type: 'lowpass', f0: 2200, f1: 120, peak: 0.85 });
+    a._tone(o, t, 0.32, { type: 'sawtooth', f0: 190 * p, f1: 38, peak: 0.55 });
+    a._tone(o, t + 0.02, 0.28, { type: 'triangle', f0: 1900, f1: 980, peak: 0.22 });
+  },
+  boscoShot(a, o, t, p) {
+    a._tone(o, t, 0.06, { type: 'triangle', f0: 980 * p, f1: 360, peak: 0.14 });
+    a._noise(o, t, 0.04, { type: 'highpass', f0: 3200, peak: 0.08 });
+  },
+  boscoLaser(a, o, t, p) {
+    a._tone(o, t, 0.13, { type: 'sine', f0: 1320 * p, f1: 1180 * p, peak: 0.07, curve: 'lin' });
+    a._noise(o, t, 0.12, { type: 'bandpass', f0: 2600, q: 3, peak: 0.07 });
+  },
+  boscoChirp(a, o, t, p) {
+    a._tone(o, t, 0.08, { type: 'sine', f0: 760 * p, f1: 1280 * p, peak: 0.16 });
+    a._tone(o, t + 0.09, 0.12, { type: 'sine', f0: 1020 * p, f1: 1580 * p, peak: 0.15 });
+  },
+  boscoRevive(a, o, t, p) {
+    [330, 440, 554, 659, 880].forEach((f, i) => a._tone(o, t + i * 0.07, 0.25, { type: 'sine', f0: f, f1: f * 1.06, peak: 0.16 }));
+    a._noise(o, t, 0.4, { type: 'bandpass', f0: 1600, f1: 3800, q: 2, peak: 0.16 });
+  },
+  ping(a, o, t, p) {
+    a._tone(o, t, 0.14, { type: 'sine', f0: 1480 * p, f1: 1860 * p, peak: 0.16 });
+    a._tone(o, t + 0.07, 0.1, { type: 'triangle', f0: 2220 * p, peak: 0.08 });
+  },
+  lootbugPet(a, o, t, p) {
+    a._tone(o, t, 0.16, { type: 'sine', f0: 420 * p, f1: 680 * p, peak: 0.18 });
+    a._tone(o, t + 0.12, 0.18, { type: 'sine', f0: 560 * p, f1: 790 * p, peak: 0.14 });
+  },
+  lootbugPop(a, o, t, p) {
+    a._tone(o, t, 0.2, { type: 'sine', f0: 320, f1: 85, peak: 0.45 });
+    a._noise(o, t, 0.25, { type: 'bandpass', f0: 1200, f1: 400, q: 1, peak: 0.45 });
+    [1200, 1550, 1920].forEach((f, i) => a._tone(o, t + 0.05 + i * 0.04, 0.14, { type: 'triangle', f0: f, peak: 0.12 }));
+  },
+  beer(a, o, t, p) {
+    a._noise(o, t, 0.35, { type: 'highpass', f0: 3500, f1: 5200, peak: 0.14 });
+    a._tone(o, t + 0.18, 0.14, { type: 'sine', f0: 1900, f1: 1850, peak: 0.16 });
+    a._tone(o, t + 0.34, 0.28, { type: 'triangle', f0: 523, f1: 784, peak: 0.16 });
+  },
+  iceSpear(a, o, t, p) {
+    a._tone(o, t, 0.22, { type: 'triangle', f0: 2400 * p, f1: 680, peak: 0.28 });
+    a._noise(o, t, 0.18, { type: 'highpass', f0: 3600, f1: 1200, peak: 0.35 });
+  },
+  webHit(a, o, t, p) {
+    a._noise(o, t, 0.28, { type: 'bandpass', f0: 1400, f1: 420, q: 2.2, peak: 0.3 });
+    a._tone(o, t, 0.18, { type: 'sine', f0: 520, f1: 180, peak: 0.18 });
+  },
+  armorBreak(a, o, t, p) {
+    a._noise(o, t, 0.55, { type: 'bandpass', f0: 1800, f1: 240, q: 0.7, peak: 0.85 });
+    a._tone(o, t, 0.4, { type: 'sawtooth', f0: 340, f1: 58, peak: 0.45 });
+    a._tone(o, t + 0.05, 0.3, { type: 'triangle', f0: 1400, f1: 520, peak: 0.22 });
+  },
+  flareReady(a, o, t, p) {
+    a._tone(o, t, 0.06, { type: 'sine', f0: 1240, f1: 1560, peak: 0.06 });
+  },
+  geyser(a, o, t, p) {
+    a._noise(o, t, 0.6, { type: 'bandpass', f0: 700, f1: 1800, q: 1.0, peak: 0.45 });
+    a._tone(o, t, 0.4, { type: 'sine', f0: 120, f1: 55, peak: 0.35 });
+  },
+  vent(a, o, t, p) {
+    a._noise(o, t, 0.28, { type: 'highpass', f0: 2600, f1: 900, peak: 0.24 });
   },
 };

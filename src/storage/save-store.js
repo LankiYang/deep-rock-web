@@ -20,7 +20,7 @@ export function defaultSave() {
     stats: { missions: 0, successes: 0, kills: 0, time: 0, mined: 0, bestHazard: 0 },
     seen: {},
     tips: {},
-    settings: { sens: 1.0, vol: 0.7, music: 0.5, fov: 80, quality: 'med', invertY: false, shake: 1 },
+    settings: { sens: 1.0, vol: 0.7, music: 0.5, fov: 80, quality: 'med', invertY: false, shake: 1, touch: 'auto' },
     last: { cls: 'driller', mission: 'mining', biome: 'crystal', length: 2, hazard: 2 },
   };
 }

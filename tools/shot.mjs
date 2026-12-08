@@ -11,8 +11,9 @@ const outName = process.argv[3] || scenario;
 const shotsDir = path.join(root, 'shots');
 fs.mkdirSync(shotsDir, { recursive: true });
 
+const executablePath = process.env.DRG_BROWSER_PATH;
 const browser = await chromium.launch({
-  executablePath: 'C:/Program Files (x86)/Microsoft/Edge/Application/msedge.exe',
+  ...(executablePath ? { executablePath } : { channel: process.env.DRG_BROWSER_CHANNEL || 'msedge' }),
   headless: true,
   args: [
     '--use-angle=swiftshader',
@@ -25,6 +26,19 @@ const browser = await chromium.launch({
 });
 const ctx = await browser.newContext({ viewport: { width: 1280, height: 720 } });
 const page = await ctx.newPage();
+// 按需渲染只控制截图测试的 WebGL 帧，输入、物理和任务循环仍正常运行。
+if (scenario === 'design' || process.env.DRG_SPARSE_RENDER === '1') {
+  await page.addInitScript(() => {
+    Object.defineProperty(window, '__game', {
+      configurable: true,
+      set(game) {
+        Object.defineProperty(window, '__game', { configurable: true, writable: true, value: game });
+        game.renderShot = game.render.bind(game);
+        game.render = () => {};
+      },
+    });
+  });
+}
 const errors = [];
 const logs = [];
 page.on('console', (m) => {
@@ -42,14 +56,15 @@ await page.waitForTimeout(1500);
 
 const shot = async (name) => {
   const p = path.join(shotsDir, `${outName}-${name}.png`);
-  await page.screenshot({ path: p });
+  await page.evaluate(() => window.__game?.renderShot?.(1 / 60));
+  await page.screenshot({ path: p, timeout: 60000 });
   console.log('shot ->', p);
 };
 
 const scenarios = await import('./scenarios.mjs');
 const fn = scenarios[scenario];
 if (!fn) {
-  console.log('unknown scenario', scenario, 'available:', Object.keys(scenarios).join(','));
+  errors.push('unknown scenario ' + scenario + ', available: ' + Object.keys(scenarios).join(','));
 } else {
   try {
     await fn({ page, shot, wait: (ms) => page.waitForTimeout(ms) });

@@ -26,6 +26,7 @@ import { registerAuthRoutes } from '../http/routes/auth.js';
 import { registerSaveRoutes } from '../http/routes/save.js';
 import { registerMissionRoutes } from '../http/routes/missions.js';
 import { registerPublicRoutes } from '../http/routes/public.js';
+import { createCoopHub } from '../ws/coop-hub.js';
 
 export async function buildContainer(config, { logger: injectedLogger, overrides = {} } = {}) {
   const logger =
@@ -192,17 +193,22 @@ export async function buildContainer(config, { logger: injectedLogger, overrides
   registerMissionRoutes(router, { limits: config.limits });
   if (config.features.leaderboard) registerPublicRoutes(router, { config, limits: config.limits });
 
+  const coopHub = createCoopHub({ logger, metrics });
+  coopHub.registerRoutes(router);
+
   // 领域事件订阅示例：把关键动作打成日志/指标，业务用例完全不知道有这回事
   events.subscribe('save.updated', (e) => metrics.counter('drg_save_updated_events_total', {}, 1));
   events.subscribe('mission.recorded', (e) => metrics.counter('drg_missions_accepted_total', {}, e.accepted));
 
   const httpServer = createHttpServer({ deps, config });
+  coopHub.attach(httpServer.server);
 
   return {
     config,
-    deps,
+    deps: { ...deps, coopHub },
     http: httpServer,
     async close() {
+      coopHub.close();
       await httpServer.close();
       await cacheDispose();
       if (db && db.close) await db.close();

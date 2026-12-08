@@ -11,6 +11,9 @@ export async function menu({ page, shot, wait }) {
   await page.evaluate(() => window.__game.ui.showHub('upgrade'));
   await wait(300);
   await shot('hub-upgrade');
+  await page.evaluate(() => window.__game.ui.showHub('bar'));
+  await wait(300);
+  await shot('hub-bar');
   await page.evaluate(() => window.__game.ui.showHub('codex'));
   await wait(300);
   await shot('hub-codex');
@@ -136,7 +139,7 @@ export async function closeup({ page, shot, wait }) {
     g.weapons.root.scale.setScalar(0.0001);
   });
   await wait(1200);
-  for (const [t, dist] of [['swarmer', 3.2], ['grunt', 4.2], ['slasher', 4.6], ['exploder', 4], ['spitter', 5], ['praetorian', 6.5], ['mactera', 5], ['dreadnought', 10]]) {
+  for (const [t, dist] of [['swarmer', 3.2], ['grunt', 4.2], ['slasher', 4.6], ['exploder', 4], ['spitter', 5], ['webspitter', 5], ['warden', 5.8], ['praetorian', 6.5], ['mactera', 5], ['dreadnought', 10]]) {
     const ok = await page.evaluate(([type, d]) => {
       const g = window.__game;
       const V = g.camera.position.constructor;
@@ -435,7 +438,7 @@ export async function classes({ page, shot, wait }) {
 
 export async function mission({ page, shot, wait }) {
   // 完整任务流程：采矿 → 存入 → 呼叫撤离 → 登舱 → 结算
-  await start(page, { cls: 'gunner', mission: 'mining', biome: 'fungus', length: 1, hazard: 1 });
+  await start(page, { cls: 'gunner', mission: 'mining', biome: 'fungus', length: 1, hazard: 1, seed: '100001' });
   await active(page);
   await wait(600);
   const r = await page.evaluate(() => {
@@ -482,6 +485,24 @@ export async function mission({ page, shot, wait }) {
   console.log('extraction', JSON.stringify(s2));
   await page.waitForFunction(() => window.__game.mission.state === 'pod', null, { timeout: 90000 });
   await wait(400);
+  await page.evaluate(() => {
+    const game = window.__game;
+    if (!game.renderShot) return;
+    const render = game.renderShot;
+    game.renderShot = (dt) => {
+      const { pod, podYaw } = game.mission;
+      const { camera } = game;
+      const before = camera.position.clone();
+      const rotation = camera.quaternion.clone();
+      const angle = podYaw + 0.32;
+      camera.position.set(pod.x + Math.sin(angle) * 7.8, pod.y + 2.1, pod.z + Math.cos(angle) * 7.8);
+      camera.lookAt(pod.x, pod.y + 2.9, pod.z);
+      render(dt);
+      camera.position.copy(before);
+      camera.quaternion.copy(rotation);
+      game.renderShot = render;
+    };
+  });
   await shot('pod-landed');
   const s3 = await page.evaluate(() => {
     const g = window.__game;
@@ -507,9 +528,12 @@ export async function mission({ page, shot, wait }) {
   await wait(900);
   await shot('launch');
   await page.waitForFunction(() => window.__game.state === 'results', null, { timeout: 60000 });
-  await wait(1500);
+  await wait(600);
   await shot('results');
   const s4 = await page.evaluate(() => ({ state: window.__game.state, save: window.__game.save }));
+  if (!await page.locator('.ui.results.ok').count() || s4.save.stats.successes < 1) {
+    throw new Error('extraction did not record a successful mission');
+  }
   console.log('end', JSON.stringify({ state: s4.state, credits: s4.save.credits, stats: s4.save.stats, cls: s4.save.classes.gunner }));
 }
 
@@ -543,7 +567,359 @@ export async function boss({ page, shot, wait }) {
   const info = await page.evaluate(() => {
     const g = window.__game;
     const b = g.enemies.boss;
-    return b ? { hp: b.hp, state: b.state, pos: [b.pos.x, b.pos.y, b.pos.z].map((v) => +v.toFixed(1)), charge: !!b.charge } : null;
+    return b ? { hp: b.hp, shell: b.shell, phase: b.phaseNum, state: b.state, pos: [b.pos.x, b.pos.y, b.pos.z].map((v) => +v.toFixed(1)), charge: !!b.charge } : null;
   });
   console.log('boss', JSON.stringify(info));
+}
+
+export async function showcase({ page, shot, wait }) {
+  // 新功能全面验收：啤酒 + 矿物交易 + hitscan 真实伤害 + 岩铁敬礼(V) + 3D 声呐波(Tab) + 博斯科标记(T) + 战利品甲虫 + 定点采集 + 护盾线框 + 新敌人 + 3阶段破甲
+  await ready(page);
+  const eco = await page.evaluate(() => {
+    const g = window.__game;
+    g.save.credits = 1000;
+    const boughtBeer = g.buyBeer('redrock');
+    const boughtMin = g.tradeMineral('croppa', 'buy', 5);
+    const soldMin = g.tradeMineral('croppa', 'sell', 2);
+    return { boughtBeer, boughtMin, soldMin, beer: g.activeBeer?.id, croppa: g.save.minerals.croppa, credits: g.save.credits };
+  });
+  console.log('eco', JSON.stringify(eco));
+  if (!eco.boughtBeer || !eco.boughtMin || !eco.soldMin) throw new Error('economy failed: ' + JSON.stringify(eco));
+
+  await start(page, { cls: 'scout', mission: 'aquarq', biome: 'crystal', length: 1, hazard: 2, mutator: 'goldrush', squadMode: 'solo' });
+  await active(page);
+  await wait(500);
+
+  // 验证啤酒加成生效 + 博斯科生成 + 定点采集目标
+  const bootInfo = await page.evaluate(() => {
+    const g = window.__game;
+    g.mission.invuln = true;
+    g.director.paused = true;
+    return {
+      maxHp: g.player.maxHp,
+      boscoRevives: g.bosco ? g.bosco.revives : 0,
+      aquarqs: g.gen.objectives.length,
+      lootbugs: g.mission.lootbugs.length,
+      ceilDecos: g.gen.ceilDecos.length,
+      hazards: g.mission.hazardItems.length,
+      secondary: g.mission.secondaryDef.id,
+    };
+  });
+  console.log('boot', JSON.stringify(bootInfo));
+  if (bootInfo.maxHp < 110) throw new Error('redrock beer hp buff did not apply');
+  if (bootInfo.aquarqs < 4) throw new Error('aquarq objectives missing');
+
+  // 触发 3D 声呐扫描波 + 截图
+  await page.keyboard.press('Tab');
+  await wait(450);
+  await shot('sonar-wave');
+
+  // 触发 ROCK AND STONE 敬礼 + 截图
+  await page.keyboard.press('KeyV');
+  await wait(400);
+  await shot('rock-and-stone');
+  await wait(900);
+
+  // 验证 hitscan 真实伤害（GK2 步枪 14 单发伤害，而非旧版 1 伤害 bug！）+ 新敌人 webspitter & warden + 伤害数字
+  const dmgCheck = await page.evaluate(() => {
+    const g = window.__game;
+    const p = g.player;
+    const w = g.world;
+    const r = g.gen.rooms.find((rm) => Math.hypot(rm.x - g.gen.pod.x, rm.z - g.gen.pod.z) > 10 && rm.rx >= 6) || g.gen.rooms[1] || g.gen.rooms[0];
+    const px = r.x;
+    const pz = r.z + 2.6;
+    const py = w.groundBelow(px, r.floor + 2.5, pz, 6) ?? r.floor;
+    p.pos.set(px, py + 0.15, pz);
+    p.vel.set(0, 0, 0);
+    p.yaw = 0;
+    const gy = w.groundBelow(px, r.floor + 2.5, pz - 5.6, 6) ?? r.floor;
+    const wy = w.groundBelow(px - 2.1, r.floor + 2.5, pz - 6.0, 6) ?? r.floor;
+    const dy = w.groundBelow(px + 2.2, r.floor + 2.5, pz - 6.6, 6) ?? r.floor;
+    const grunt = g.enemies.spawn('grunt', px, gy, pz - 5.6, { state: 'chase' });
+    const web = g.enemies.spawn('webspitter', px - 2.1, wy, pz - 6.0, { state: 'chase' });
+    const ward = g.enemies.spawn('warden', px + 2.2, dy, pz - 6.6, { state: 'chase' });
+    grunt.speed = 0; web.speed = 0; ward.speed = 0;
+    grunt.yaw = 0; web.yaw = 0.25; ward.yaw = -0.25;
+    g.fx.flash(px, gy + 2.8, pz - 4.2, 0xfff0d4, 48, 22, 1.5);
+    const hp0 = grunt.hp;
+    const aimPitch = Math.atan2(gy + 0.62 - (p.pos.y + 1.28), 5.6);
+    p.pitch = aimPitch;
+    // 强制相机同步后用步枪射 1 发
+    g.camera.position.set(p.pos.x, p.pos.y + 1.28, p.pos.z);
+    g.camera.rotation.set(aimPitch, 0, 0, 'YXZ');
+    g.camera.updateMatrixWorld(true);
+    g.weapons.bullet(g.weapons.slots[1], 1, { spreadMul: 0 });
+    return { hp0: +hp0.toFixed(1), hp1: +grunt.hp.toFixed(1), dealt: +(hp0 - grunt.hp).toFixed(1), seen: Object.keys(g.save.seen) };
+  });
+  console.log('hitscan', JSON.stringify(dmgCheck));
+  if (dmgCheck.dealt < 10) throw new Error('hitscan def.dmg bug still present: dealt=' + dmgCheck.dealt);
+  await wait(300);
+  await shot('new-enemies');
+
+  // 激光标记指挥博斯科集火 + 蹲下 + 静音切换
+  await page.keyboard.press('KeyT');
+  await wait(400);
+  const boscoMode = await page.evaluate(() => window.__game.bosco.mode);
+  console.log('boscoMode', boscoMode);
+
+  // 验证博斯科单人倒地救援（SwiftShader 下帧率较低，按游戏内状态等待完成）
+  const rev = await page.evaluate(() => {
+    const g = window.__game;
+    const before = g.bosco.revives;
+    g.mission.invuln = false;
+    g.player.damage(9999, null, 'melee');
+    return { downed: g.player.downed, dead: g.player.dead, mode: g.bosco.mode, before, after: g.bosco.revives };
+  });
+  console.log('revive-start', JSON.stringify(rev));
+  if (!rev.downed || rev.dead || rev.after !== rev.before - 1) throw new Error('bosco revive failed: ' + JSON.stringify(rev));
+  await page.waitForFunction(() => window.__game.player && !window.__game.player.downed, null, { timeout: 110000 });
+  const revEnd = await page.evaluate(() => ({ downed: window.__game.player.downed, hp: Math.round(window.__game.player.hp), shield: Math.round(window.__game.player.shield) }));
+  console.log('revive-end', JSON.stringify(revEnd));
+  if (revEnd.downed || revEnd.hp <= 0) throw new Error('bosco revive did not finish: ' + JSON.stringify(revEnd));
+
+  // 验证耀晶核挖出 -> 拾取 -> 抛投 -> 存矿
+  const aq = await page.evaluate(() => {
+    const g = window.__game;
+    const m = g.mission;
+    m.invuln = true;
+    const o = g.gen.objectives[0];
+    g.world.digSphere(o.x, o.y, o.z, 1.8, 99);
+    m.onAquarqDug(10, o.x, o.y, o.z);
+    const spawned = m.eggItems.length;
+    m.pickCarry(0);
+    const carried = g.player.carry?.kind;
+    m.throwCarry();
+    const afterThrow = { carry: g.player.carry, items: m.eggItems.length, grounded: m.eggItems[0]?.grounded };
+    return { spawned, carried, afterThrow };
+  });
+  console.log('aquarq', JSON.stringify(aq));
+  if (aq.carried !== 'aquarq' || aq.afterThrow.items !== 1) throw new Error('aquarq throw failed');
+
+  // 验证 C4 警戒圈与引爆后无残留
+  await page.evaluate(() => window.__game.toHub('mission'));
+  await wait(250);
+  await start(page, { cls: 'driller', mission: 'mining', biome: 'magma', length: 1, hazard: 1 });
+  await active(page);
+  await page.evaluate(() => {
+    const g = window.__game;
+    g.mission.invuln = true;
+    g.director.paused = true;
+    g.weapons.select(4);
+    g.weapons.switchT = 0;
+  });
+  await page.mouse.down();
+  await page.waitForFunction(() => window.__game.weapons.satchels.length > 0 || window.__game.weapons.projectiles.some((p) => p.kind === 'satchel'), null, { timeout: 40000 });
+  await page.mouse.up();
+  await page.waitForFunction(() => window.__game.weapons.satchels.length > 0, null, { timeout: 40000 });
+  const c4Before = await page.evaluate(() => window.__game.weapons.satchels.length);
+  await shot('c4-armed');
+  await page.mouse.click(640, 360, { button: 'right' });
+  await page.waitForFunction(() => window.__game.weapons.satchels.length === 0, null, { timeout: 40000 });
+  await wait(400);
+  const c4After = await page.evaluate(() => ({
+    satchels: window.__game.weapons.satchels.length,
+    stuckProjs: window.__game.weapons.projectiles.filter((p) => p.kind === 'satchel').length,
+  }));
+  console.log('c4', JSON.stringify({ c4Before, c4After }));
+  if (c4Before < 1 || c4After.satchels !== 0 || c4After.stuckProjs !== 0) throw new Error('c4 cleanup failed');
+}
+
+export async function coop({ page, shot, wait }) {
+  // 四人合作小队 + 立体可完成洞穴专项验收：联机大厅界面 + 3D 矮人队友同屏 + 岩铁齐声敬礼 + 四职业协同 + 倒地互救 + 洞穴可完成性报告
+  await ready(page);
+  await page.evaluate(() => window.__game.toHub('coop'));
+  await wait(300);
+  await shot('lobby');
+
+  await start(page, { cls: 'scout', mission: 'mining', biome: 'crystal', length: 1, hazard: 2, squadMode: 'squad' });
+  await active(page);
+  await wait(500);
+
+  // 把 3 名不同职业的 AI 矮人兄弟列队站到玩家正前方，展示完整 3D 多面体矮人建模 + 四人小队 HUD 名册
+  const squadInfo = await page.evaluate(() => {
+    const g = window.__game;
+    g.mission.invuln = true;
+    g.director.paused = true;
+    const p = g.player;
+    const w = g.world;
+    const r = g.gen.rooms[1] || g.gen.rooms[0];
+    const py = w.groundBelow(r.x, r.floor + 3.5, r.z + 4.0, 6) ?? r.floor;
+    p.pos.set(r.x, py + 0.12, r.z + 4.0);
+    p.vel.set(0, 0, 0);
+    p.yaw = 0;
+    p.pitch = -0.05;
+    const offsets = [[-1.65, -3.5], [0.0, -3.9], [1.65, -3.5]];
+    g.squad.members.forEach((m, i) => {
+      const [ox, oz] = offsets[i] || [0, -3.8];
+      const mx = p.pos.x + ox, mz = p.pos.z + oz;
+      const my = w.groundBelow(mx, r.floor + 3.5, mz, 7) ?? py;
+      m.pos.set(mx, my, mz);
+      // 面向玩家（模型朝 -Z，玩家在 +Z，所以 yaw = Math.PI）
+      m.yaw = Math.PI + (i - 1) * 0.22;
+      m.group.position.copy(m.pos);
+      m.group.rotation.y = m.yaw;
+    });
+    g.fx.flash(p.pos.x, py + 3.0, p.pos.z - 2.2, 0xfff0d4, 72, 22, 2.8);
+    return {
+      squadCount: g.squad.members.length,
+      classes: [p.clsId, ...g.squad.members.map((m) => m.clsId)],
+      solvability: g.gen.solvability,
+    };
+  });
+  console.log('squad', JSON.stringify(squadInfo));
+  if (squadInfo.squadCount !== 3) throw new Error('expected 3 AI squadmates, got ' + squadInfo.squadCount);
+  if (!squadInfo.solvability.ok) throw new Error('cave solvability failed: ' + JSON.stringify(squadInfo.solvability));
+  await wait(350);
+  await shot('squad');
+
+  // 全队 V 岩铁敬礼（4 名矮人同时高举十字镐！）
+  await page.keyboard.press('KeyV');
+  await wait(450);
+  await shot('salute');
+
+  // 触发枪手保护罩 + 救援倒地玩家验证
+  const rescue = await page.evaluate(() => {
+    const g = window.__game;
+    const gunner = g.squad.members.find((m) => m.clsId === 'gunner');
+    if (gunner) gunner.utilCd = 0;
+    g.mission.invuln = false;
+    g.player.damage(9999, null, 'melee');
+    return { downed: g.player.downed, dead: g.player.dead, hasAlive: g.squad.hasAliveAlly() };
+  });
+  console.log('rescue-start', JSON.stringify(rescue));
+  if (!rescue.downed || rescue.dead) throw new Error('squad downed state failed: ' + JSON.stringify(rescue));
+  await page.waitForFunction(() => window.__game.player && !window.__game.player.downed, null, { timeout: 110000 });
+  const rescueEnd = await page.evaluate(() => ({
+    downed: window.__game.player.downed,
+    hp: Math.round(window.__game.player.hp),
+    shields: window.__game.weapons.zones.filter((z) => z.type === 'shield').length,
+  }));
+  console.log('rescue-end', JSON.stringify(rescueEnd));
+  if (rescueEnd.downed || rescueEnd.hp <= 0) throw new Error('squad revive failed');
+  await shot('after-revive');
+}
+
+export async function design({ page, shot, wait }) {
+  await ready(page);
+  await page.locator('[data-act="hub"]').click();
+  const scroll = page.locator('.hub-scroll');
+  const deploy = page.locator('[data-act="deploy"]');
+  const visibleDeploy = async () => {
+    const bounds = await deploy.boundingBox();
+    const { width, height } = page.viewportSize();
+    if (!bounds || bounds.x < 0 || bounds.y < 0 ||
+        bounds.x + bounds.width > width || bounds.y + bounds.height > height) {
+      throw new Error('deploy action outside viewport');
+    }
+  };
+
+  await visibleDeploy();
+  await page.locator('[data-mission="mining"]').focus();
+  await page.keyboard.press('Tab');
+  if (!await page.locator('[data-mission="egg"]:focus').count()) throw new Error('Tab did not move between mission buttons');
+  await page.keyboard.press('Enter');
+  if (await page.locator('.brief-main h1').textContent() !== '虫蛋狩猎' ||
+      !await page.locator('[data-mission="egg"]:focus[aria-pressed="true"]').count()) {
+    throw new Error('keyboard mission selection lost focus or failed to update the brief');
+  }
+  await page.locator('[data-biome="magma"]').click();
+  if (await page.locator('.brief-region strong').textContent() !== '熔火核心') {
+    throw new Error('biome selection did not update the brief');
+  }
+  await shot('terminal');
+
+  await page.setViewportSize({ width: 390, height: 720 });
+  await visibleDeploy();
+  const narrow = await scroll.evaluate((el) => ({
+    width: el.clientWidth, scrollWidth: el.scrollWidth,
+  }));
+  if (narrow.scrollWidth > narrow.width + 1) throw new Error('terminal has horizontal overflow');
+  await shot('compact');
+  await page.setViewportSize({ width: 1280, height: 720 });
+  await page.locator('[data-mission="mining"]').click();
+  await page.locator('[data-biome="crystal"]').click();
+  await page.locator('[data-cls="scout"]').click();
+  await page.locator('[data-squadmode="solo"]').click();
+  await page.locator('[data-length="1"]').click();
+  await page.locator('[data-hazard="1"]').click();
+  await page.locator('[data-seed]').fill('100001');
+  const modifier = page.locator('[data-mut="none"]');
+  await modifier.scrollIntoViewIfNeeded();
+  const before = await scroll.evaluate((el) => el.scrollTop);
+  await modifier.click();
+  if (before <= 0 || Math.abs(await scroll.evaluate((el) => el.scrollTop) - before) > 2) {
+    throw new Error('changing an anomaly reset the terminal scroll');
+  }
+  if (!(await page.locator('.sum-a').textContent()).includes('采集墨晶 150')) {
+    throw new Error('brief does not show selected length quota');
+  }
+  await visibleDeploy();
+  await deploy.click();
+  await page.waitForFunction(() => window.__game.state === 'playing', null, { timeout: 120000 });
+  await active(page);
+  await page.locator('.primary-obj .obj-count').waitFor({ state: 'visible' });
+  const info = await page.evaluate(() => {
+    const { gen, mission, player, world } = window.__game;
+    const { x, y, z } = player.pos;
+    return {
+      seed: gen.seed, board: mission.state,
+      reachable: gen.solvability.reachableRooms, rooms: gen.rooms.length,
+      headClear: world.sample(x, y + 1.45, z) < 0,
+    };
+  });
+  if (info.seed !== 100001 || info.board !== 'active' || !info.headClear || info.reachable !== info.rooms) {
+    throw new Error('invalid landing: ' + JSON.stringify(info));
+  }
+  const start = await page.evaluate(() => window.__game.player.pos.toArray());
+  await page.keyboard.down('KeyW');
+  await wait(650);
+  await page.keyboard.up('KeyW');
+  const moved = await page.evaluate(([x, , z]) => Math.hypot(window.__game.player.pos.x - x, window.__game.player.pos.z - z), start);
+  if (moved < 0.6) throw new Error('player could not walk out of the landing spot');
+  await page.keyboard.down('Tab');
+  await page.locator('.radar.big').waitFor({ state: 'visible' });
+  await page.keyboard.up('Tab');
+  await page.locator('.radar.big').waitFor({ state: 'detached' });
+  await shot('landing');
+  console.log('design', JSON.stringify({ ...info, moved: Math.round(moved * 100) / 100 }));
+}
+
+export async function hands({ page, shot }) {
+  await start(page, { cls: 'engineer', mission: 'mining', biome: 'crystal', length: 1, hazard: 1, seed: '100001', squadMode: 'solo' });
+  await active(page);
+  await page.waitForFunction(() => window.__game.weapons.raise > 0.94);
+  const before = await page.evaluate(() => window.__game.weapons.current.mag);
+  await shot('shotgun');
+  await page.mouse.move(640, 360);
+  await page.mouse.down();
+  try {
+    await page.waitForFunction((mag) => window.__game.weapons.current.mag < mag, before);
+  } finally {
+    await page.mouse.up();
+  }
+  console.log('shotgun fired');
+  await page.keyboard.press('KeyR');
+  await page.waitForFunction(() => window.__game.weapons.current.reloadT > 0);
+  await shot('reload');
+  await page.waitForFunction((mag) => {
+    const w = window.__game.weapons.current;
+    return w.reloadT <= 0 && w.mag === mag;
+  }, before);
+  await page.keyboard.press('Digit1');
+  await page.waitForFunction(() => {
+    const w = window.__game.weapons;
+    return w.current.id === 'pickaxe' && w.raise > 0.94 && w.current.group.visible;
+  });
+  await shot('pickaxe');
+  await page.mouse.down();
+  try {
+    await page.waitForFunction(() => window.__game.weapons.current.swing >= 0);
+  } finally {
+    await page.mouse.up();
+  }
+  await page.waitForFunction(() => window.__game.weapons.current.swing < 0);
+  await page.keyboard.press('KeyV');
+  await page.waitForFunction(() => window.__game.weapons.saluteMesh.visible);
+  await shot('salute');
+  console.log('shotgun, reload, pickaxe swing and salute verified');
 }

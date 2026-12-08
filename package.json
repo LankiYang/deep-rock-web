@@ -3,7 +3,7 @@
   "version": "1.0.0",
   "private": true,
   "type": "module",
-  "description": "深岩银河网页版：单文件、可破坏地形的第一人称挖矿射击游戏",
+  "description": "岩神启动 — 单文件、可破坏地形的第一人称挖矿射击游戏",
   "scripts": {
     "build": "node build.mjs",
     "build:dev": "node build.mjs --dev",

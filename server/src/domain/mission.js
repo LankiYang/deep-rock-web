@@ -3,7 +3,7 @@
 
 import { ValidationError } from './errors.js';
 
-export const MISSION_TYPES = Object.freeze(['mining', 'egg', 'elimination']);
+export const MISSION_TYPES = Object.freeze(['mining', 'egg', 'elimination', 'aquarq']);
 export const BIOMES = Object.freeze(['crystal', 'fungus', 'magma', 'salt', 'glacial']);
 export const RECORD_ID_RE = /^[a-z0-9-]{8,64}$/i;
 

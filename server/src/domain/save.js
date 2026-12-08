@@ -109,7 +109,7 @@ export function normalizeSave(input) {
     const l = input.last;
     out.last = {
       cls: CLASS_IDS.includes(l.cls) ? l.cls : def.last.cls,
-      mission: ['mining', 'egg', 'elimination'].includes(l.mission) ? l.mission : def.last.mission,
+      mission: ['mining', 'egg', 'elimination', 'aquarq'].includes(l.mission) ? l.mission : def.last.mission,
       biome: ['crystal', 'fungus', 'magma', 'salt', 'glacial'].includes(l.biome) ? l.biome : def.last.biome,
       length: Math.round(clampNum(l.length, 1, 3, def.last.length)),
       hazard: Math.round(clampNum(l.hazard, 1, 5, def.last.hazard)),
