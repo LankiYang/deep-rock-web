@@ -2,7 +2,7 @@
 import * as THREE from 'three';
 import { MAT, MAT_INFO, RES } from './materials.js';
 import { MISSIONS, SECONDARIES, MUTATORS, RADIO, HAZARDS, TIPS } from './data.js';
-import { buildDropPod, buildMule, buildSecondary, buildDeco, buildCeilDeco, buildHazard, buildFlora, buildLootbug, splitCrystalGeo, makeCrystalMesh } from './models.js';
+import { buildDropPod, buildMule, buildSecondary, buildDeco, buildCeilDeco, buildHazard, buildFlora, buildLootbug, buildOreOutcrop, splitCrystalGeo, makeCrystalMesh } from './models.js';
 import { lengthSpec } from './worldgen.js';
 import { clamp, damp, raySphere, angleDiff } from './util.js';
 
@@ -215,6 +215,54 @@ export class Mission {
           scene.add(ccm);
           this.propMeshes.push(ccm);
         }
+      }
+    }
+
+    // 矿脉实体 3D 凸出晶簇 / 金属棱块（每矿种独立 InstancedMesh，随挖矿/爆破自动碎裂消失！）
+    this.outcropBatches = [];
+    if (gen.oreOutcrops && gen.oreOutcrops.length) {
+      const byMat = new Map();
+      for (const o of gen.oreOutcrops) {
+        if (!byMat.has(o.mat)) byMat.set(o.mat, []);
+        byMat.get(o.mat).push(o);
+      }
+      const qAlign = new THREE.Quaternion();
+      const qSpin = new THREE.Quaternion();
+      for (const [matId, list] of byMat.entries()) {
+        const geo = buildOreOutcrop(matId);
+        const parts = splitCrystalGeo(geo);
+        const im = parts.opaque ? new THREE.InstancedMesh(parts.opaque, G.propMat, list.length) : null;
+        const cm = parts.crystal ? new THREE.InstancedMesh(parts.crystal, G.crystalMat, list.length) : null;
+        const items = [];
+        for (let i = 0; i < list.length; i++) {
+          const o = list[i];
+          _v.set(o.nx, o.ny, o.nz).normalize();
+          qAlign.setFromUnitVectors(UP, _v);
+          qSpin.setFromAxisAngle(UP, o.rot);
+          _q.copy(qAlign).multiply(qSpin);
+          _m.compose(_p.set(o.x, o.y, o.z), _q, _s.setScalar(o.s));
+          if (im) im.setMatrixAt(i, _m);
+          if (cm) cm.setMatrixAt(i, _m);
+          items.push({ ...o, idx: i, alive: true });
+        }
+        if (im) {
+          im.instanceMatrix.needsUpdate = true;
+          im.castShadow = true;
+          im.receiveShadow = true;
+          im.frustumCulled = false;
+          scene.add(im);
+          this.propMeshes.push(im);
+        }
+        if (cm) {
+          cm.instanceMatrix.needsUpdate = true;
+          cm.castShadow = false;
+          cm.receiveShadow = true;
+          cm.renderOrder = 2;
+          cm.frustumCulled = false;
+          scene.add(cm);
+          this.propMeshes.push(cm);
+        }
+        this.outcropBatches.push({ matId, im, cm, items });
       }
     }
 
@@ -497,9 +545,42 @@ export class Mission {
     this.onCocoonDug(dmg, x, y, z);
   }
 
-  // ---------- 挖掘产出 ----------
-  onDig(res, x, y, z) {
+  // ---------- 挖掘/爆破时同步碎裂并隐藏失去岩壁支撑的 3D 矿脉凸起块 ----------
+  destroyOutcropsNear(x, y, z, radius = 2.4) {
+    if (!this.outcropBatches || !this.outcropBatches.length) return;
     const G = this.G;
+    const w = G.world;
+    const r2 = (radius + 2.0) ** 2;
+    const zeroM = _m.makeScale(0, 0, 0);
+    for (const batch of this.outcropBatches) {
+      let dirty = false;
+      const info = MAT_INFO[batch.matId];
+      const hex = info ? new THREE.Color(...info.color).getHex() : 0xffe066;
+      for (const it of batch.items) {
+        if (!it.alive) continue;
+        const dx = it.x - x, dy = it.y - y, dz = it.z - z;
+        const d2 = dx * dx + dy * dy + dz * dz;
+        if (d2 > r2) continue;
+        // 直接落在挖掘球内，或底部支撑体素已被挖穿 -> 立刻碎裂并隐藏！
+        if (d2 < (radius + 0.62) ** 2 || w.sample(it.ax, it.ay, it.az) <= 0.16) {
+          it.alive = false;
+          if (batch.im) batch.im.setMatrixAt(it.idx, zeroM);
+          if (batch.cm) batch.cm.setMatrixAt(it.idx, zeroM);
+          dirty = true;
+          G.fx.burst(it.x, it.y, it.z, 4, hex, { speed: 4.0, life: 0.32, size: 0.16, grav: 7, sharp: true });
+        }
+      }
+      if (dirty) {
+        if (batch.im) batch.im.instanceMatrix.needsUpdate = true;
+        if (batch.cm) batch.cm.instanceMatrix.needsUpdate = true;
+      }
+    }
+  }
+
+  // ---------- 挖掘产出 ----------
+  onDig(res, x, y, z, radius = 2.2) {
+    const G = this.G;
+    this.destroyOutcropsNear(x, y, z, typeof radius === 'number' ? radius : 2.2);
     const p = G.player;
     const mineMul = p.stats.mineMul || 1;
     for (const k in res) {
@@ -649,6 +730,7 @@ export class Mission {
       spawnedAny = true;
     }
     if (spawnedAny) {
+      this.destroyOutcropsNear(cx, cy, cz, 4.5);
       G.audio.play('oreShatter', { pos: { x: cx, y: cy, z: cz }, vol: 0.9 });
       G.hud.toast(`悬空矿脉崩解！掉落 ${sh.total} 份矿块`);
     }
@@ -1772,6 +1854,13 @@ export class Mission {
     const G = this.G;
     this.clearBeacons();
     for (const m of this.propMeshes) G.scene.remove(m);
+    if (this.outcropBatches) {
+      for (const b of this.outcropBatches) {
+        if (b.im) b.im.geometry.dispose();
+        if (b.cm) b.cm.geometry.dispose();
+      }
+      this.outcropBatches.length = 0;
+    }
     for (const it of this.eggItems) G.scene.remove(it.mesh);
     for (const n of this.nuggets) G.scene.remove(n.mesh);
     this.nuggets.length = 0;

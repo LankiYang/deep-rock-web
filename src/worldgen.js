@@ -1302,30 +1302,142 @@ export function generateWorld(world, seed, opts = {}) {
     return null;
   }
 
+  // 各矿种专属 3D 浮雕凸起形态（对照深岩银河原版：金属与矿石绝非贴在岩壁同一平面，而是显著向外凸出成厚重阶梯矿架 / 晶棱 / 螺栓柱！）
+  const VEIN_PROFILE = {
+    [MAT.GOLD]:     { su: 1.50, sv: 0.90, depthIn: 0.65, out: 0.88, freq: 0.72, outcrops: 11, os: [0.78, 1.18], gap: 0.60 },
+    [MAT.NITRA]:    { su: 1.62, sv: 0.74, depthIn: 0.64, out: 1.08, freq: 0.84, outcrops: 12, os: [0.92, 1.42], gap: 0.56 },
+    [MAT.MORKITE]:  { su: 1.00, sv: 1.50, depthIn: 0.66, out: 0.82, freq: 0.88, outcrops: 11, os: [0.86, 1.32], gap: 0.56 },
+    [MAT.REDSUGAR]: { su: 0.74, sv: 0.78, depthIn: 0.52, out: 1.38, freq: 1.02, outcrops: 7,  os: [0.96, 1.42], gap: 0.66 },
+    [MAT.CROPPA]:   { su: 1.12, sv: 1.04, depthIn: 0.65, out: 0.98, freq: 0.92, outcrops: 10, os: [0.90, 1.38], gap: 0.60 },
+    [MAT.MAGNITE]:  { su: 0.92, sv: 1.16, depthIn: 0.65, out: 1.12, freq: 1.05, outcrops: 10, os: [0.94, 1.44], gap: 0.60 },
+    [MAT.ENOR]:     { su: 1.06, sv: 1.06, depthIn: 0.78, out: 0.86, freq: 0.90, outcrops: 8,  os: [0.84, 1.28], gap: 0.62 },
+    [MAT.JADIZ]:    { su: 1.06, sv: 1.06, depthIn: 0.78, out: 0.88, freq: 0.95, outcrops: 8,  os: [0.84, 1.28], gap: 0.62 },
+    [MAT.BITTER]:   { su: 1.02, sv: 1.02, depthIn: 0.78, out: 0.92, freq: 0.96, outcrops: 8,  os: [0.86, 1.32], gap: 0.62 },
+  };
+  const oreOutcrops = [];
+
   function placeVein(matId, room, r, minCount = 8, high = false, aimDir = null, aimCone = Math.PI) {
     const minH = high ? 4.2 : 0.85;
     const maxH = high ? Math.max(5.2, Math.min(8.6, room.ry * 0.96)) : 3.2;
+    const prof = VEIN_PROFILE[matId] || { su: 1.25, sv: 0.95, depthIn: 0.66, out: 0.84, freq: 0.78, outcrops: 9, os: [0.85, 1.3], gap: 0.60 };
     for (let t = 0; t < 20; t++) {
       const s = wallSpot(room, minH, maxH, aimDir, aimCone);
       if (!s) continue;
-      const cx = s.x - s.nx * (r * 0.42), cy = s.y - s.ny * (r * 0.42), cz = s.z - s.nz * (r * 0.42);
-      const i0 = Math.floor(cx - r - 1), i1 = Math.ceil(cx + r + 1);
-      const j0 = Math.floor(cy - r - 1), j1 = Math.ceil(cy + r + 1);
-      const k0 = Math.floor(cz - r - 1), k1 = Math.ceil(cz + r + 1);
-      const marks = [];
-      for (let j = j0; j <= j1; j++)
-        for (let k = k0; k <= k1; k++)
+      // 避开出生点与空降舱近身范围，避免凸起矿架挤占初始落脚区
+      const allowExtrude =
+        Math.hypot(s.x - spawn.x, s.z - spawn.z) > 4.4 &&
+        Math.hypot(s.x - pod.x, s.z - pod.z) > 5.4;
+
+      // 沿岩壁法线构建局部切空间 (t1=水平切向, t2=纵向切向, N=朝向空气外法线)
+      const nx = s.nx, ny = s.ny, nz = s.nz;
+      let t1x, t1y, t1z;
+      if (Math.abs(ny) < 0.86) {
+        const l = Math.hypot(nz, nx) || 1;
+        t1x = nz / l; t1y = 0; t1z = -nx / l;
+      } else {
+        t1x = 1; t1y = 0; t1z = 0;
+      }
+      const t2x = ny * t1z - nz * t1y;
+      const t2y = nz * t1x - nx * t1z;
+      const t2z = nx * t1y - ny * t1x;
+      // 为矿脉带轻微天然地质倾角
+      const tilt = (matId === MAT.NITRA ? rng.range(-0.20, 0.20) : rng.range(-0.52, 0.52));
+      const ct = Math.cos(tilt), st = Math.sin(tilt);
+      const ux = t1x * ct + t2x * st, uy = t1y * ct + t2y * st, uz = t1z * ct + t2z * st;
+      const vx = -t1x * st + t2x * ct, vy = -t1y * st + t2y * ct, vz = -t1z * st + t2z * ct;
+
+      const maxR = Math.ceil(r * Math.max(prof.su, prof.sv) + prof.out + 1.5);
+      const i0 = Math.max(5, Math.floor(s.x - maxR)), i1 = Math.min(W - 5, Math.ceil(s.x + maxR));
+      const j0 = Math.max(5, Math.floor(s.y - maxR)), j1 = Math.min(H - 5, Math.ceil(s.y + maxR));
+      const k0 = Math.max(5, Math.floor(s.z - maxR)), k1 = Math.min(D - 5, Math.ceil(s.z + maxR));
+
+      const rockMarks = [];
+      const extrudeMarks = [];
+      const frontPts = [];
+      const backPts = [];
+      for (let j = j0; j <= j1; j++) {
+        const dy = j - s.y;
+        for (let k = k0; k <= k1; k++) {
+          const dz = k - s.z;
           for (let i = i0; i <= i1; i++) {
-            if (i < 5 || j < 5 || k < 5 || i > W - 5 || j > H - 5 || k > D - 5) continue;
+            const dx = i - s.x;
+            const u = dx * ux + dy * uy + dz * uz;
+            const v = dx * vx + dy * vy + dz * vz;
+            const w = dx * nx + dy * ny + dz * nz; // >0 表示向洞穴空气侧凸出
+            const lump = 0.74 + 0.50 * (noise.noise3(i * prof.freq, j * prof.freq, k * prof.freq) * 0.5 + 0.5);
+            const rad = Math.hypot(u / (r * prof.su), v / (r * prof.sv));
+            if (rad >= lump) continue;
             const b = world.idx(i, j, k);
-            if (d[b] <= 0.02 || mat[b] !== MAT.ROCK) continue;
-            const dd = Math.hypot(i - cx, j - cy, k - cz);
-            const lump = 0.72 + 0.5 * (noise.noise3(i * 0.45, j * 0.45, k * 0.45) * 0.5 + 0.5);
-            if (dd < r * lump) marks.push(b);
+            const curM = mat[b];
+            if (curM === MAT.BEDROCK || curM === MAT.DIRT) continue;
+            const edgeFactor = clamp(1 - rad / lump, 0, 1);
+            const ridge = 0.62 + 0.65 * (noise.noise3(i * 0.95 + 17, j * 0.95 - 9, k * 0.95 + 5) * 0.5 + 0.5);
+            // 锐利阶梯台面外推（0.28 次幂形成明确陡边矿台，而非软塌塌圆鼓包！）
+            const stepped = Math.floor(ridge * 3.0) * 0.16 + ridge * 0.64;
+            const outH = allowExtrude ? prof.out * Math.pow(edgeFactor, 0.28) * stepped : 0.08;
+            const inDepth = r * prof.depthIn * (0.42 + 0.58 * edgeFactor);
+
+            if (d[b] > 0.02 && curM === MAT.ROCK) {
+              // 仅对真正凸起的矿脉内核覆写底岩材质，彻底消除周边“平面刷色晕边”！
+              if (edgeFactor > 0.20 && w >= -inDepth && w <= outH + 0.5) {
+                rockMarks.push([b, outH - w]);
+                if (w > -0.75 && edgeFactor > 0.26) backPts.push([i, j, k, outH]);
+              }
+            } else if (allowExtrude && edgeFactor > 0.10 && d[b] <= 0.02 && d[b] > -(prof.out + 1.25) && w > -0.35 && w <= outH) {
+              // 真正把 SDF 表面向空气侧外推成厚重 3D 立体矿架 / 晶柱，形成非共面陡崖台面！
+              const pushD = clamp((outH - w) * 1.02 + 0.42, 0.28, 1.55);
+              extrudeMarks.push([b, pushD]);
+              if (edgeFactor > 0.18) frontPts.push([i, j, k, outH]);
+            }
           }
-      if (marks.length < minCount) continue;
-      for (const b of marks) mat[b] = matId;
-      return { x: s.x, y: s.y, z: s.z, nx: s.nx, ny: s.ny, nz: s.nz, count: marks.length, high, roomId: room.id, depth: room.depth };
+        }
+      }
+      if (rockMarks.length + extrudeMarks.length < minCount || rockMarks.length < Math.max(3, Math.floor(minCount * 0.4))) continue;
+
+      for (const [b, bulge] of rockMarks) {
+        mat[b] = matId;
+        if (bulge > 0 && d[b] < bulge + 0.42) d[b] = Math.min(2.3, Math.max(d[b], bulge + 0.42));
+      }
+      for (const [b, pushD] of extrudeMarks) {
+        d[b] = Math.max(d[b], pushD);
+        mat[b] = matId;
+      }
+
+      // 沿真正凸起的矿脉前沿面紧密拼装互锁 3D 金属阶板 / 晶棱簇（零孤立散点、挖掘同步碎裂！）
+      const poolPts = frontPts.length >= 4 ? frontPts : frontPts.concat(backPts);
+      if (allowExtrude && poolPts.length > 0) {
+        const wantO = prof.outcrops;
+        const gap = prof.gap || 0.60;
+        const picked = [];
+        for (let oi = 0; oi < wantO * 6 && picked.length < wantO; oi++) {
+          const sp = poolPts[Math.floor(rng.next() * poolPts.length)];
+          const px = sp[0] + rng.range(-0.28, 0.28);
+          const py = sp[1] + rng.range(-0.28, 0.28);
+          const pz = sp[2] + rng.range(-0.28, 0.28);
+          if (picked.some((q) => Math.hypot(q.x - px, q.y - py, q.z - pz) < gap)) continue;
+          // 从空气侧朝岩壁发射射线，深嵌贴合凸起矿脉真实外表面（零悬空、无缝咬合！）
+          const rh = world.raycast(px + nx * 1.75, py + ny * 1.75, pz + nz * 1.75, -nx, -ny, -nz, 3.0);
+          if (!rh.hit) continue;
+          const item = {
+            x: rh.x - rh.nx * 0.14,
+            y: rh.y - rh.ny * 0.14,
+            z: rh.z - rh.nz * 0.14,
+            ax: rh.x - rh.nx * 0.42,
+            ay: rh.y - rh.ny * 0.42,
+            az: rh.z - rh.nz * 0.42,
+            nx: rh.nx,
+            ny: rh.ny,
+            nz: rh.nz,
+            mat: matId,
+            s: rng.range(prof.os[0], prof.os[1]),
+            rot: rng.range(0, Math.PI * 2),
+          };
+          picked.push(item);
+          oreOutcrops.push(item);
+        }
+      }
+
+      return { x: s.x, y: s.y, z: s.z, nx: s.nx, ny: s.ny, nz: s.nz, count: rockMarks.length + extrudeMarks.length, high, roomId: room.id, depth: room.depth };
     }
     return null;
   }
@@ -1989,6 +2101,7 @@ export function generateWorld(world, seed, opts = {}) {
     tunnels,
     dirtPlugs,
     veins,
+    oreOutcrops,
     objectives,
     fossils,
     secondaryGoal,

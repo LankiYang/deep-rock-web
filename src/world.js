@@ -145,12 +145,12 @@ transformed.z += cos(drgPh * 0.83 + 1.1) * 0.022 * drgHMask;\n`
         if (!gl_FrontFacing) drgWNorm = -drgWNorm;
         float drgUp = clamp(drgWNorm.y, 0.0, 1.0);
         float drgIsScorch = smoothstep(0.45, 0.80, vMat.x) * smoothstep(0.45, 0.80, vMat.y);
-        float drgIsMetalOre = smoothstep(0.35, 0.72, vMat.y) * (1.0 - drgIsScorch);
-        float drgIsMagnite = drgIsMetalOre * smoothstep(0.28, 0.14, vColor.g / max(vColor.r, 0.01));
+        float drgIsMetalOre = smoothstep(0.42, 0.62, vMat.y) * (1.0 - drgIsScorch);
+        float drgIsMagnite = drgIsMetalOre * smoothstep(0.18, 0.45, vColor.b / max(vColor.r, 0.01));
         float drgIsGold = drgIsMetalOre * (1.0 - drgIsMagnite);
         float drgIsPlat = smoothstep(0.35, 0.72, vMat.x) * smoothstep(0.04, 0.12, vGlow) * (1.0 - drgIsMetalOre) * (1.0 - drgIsScorch);
         float drgIsDirt = smoothstep(0.35, 0.72, vMat.x) * (1.0 - smoothstep(0.04, 0.12, vGlow)) * (1.0 - drgIsMetalOre) * (1.0 - drgIsScorch);
-        float drgIsOre = smoothstep(0.14, 0.28, vGlow) * (1.0 - smoothstep(0.45, 0.75, vMat.x)) * (1.0 - drgIsMetalOre) * (1.0 - drgIsScorch);
+        float drgIsOre = smoothstep(0.12, 0.22, vGlow) * (1.0 - smoothstep(0.45, 0.75, vMat.x)) * (1.0 - drgIsMetalOre) * (1.0 - drgIsScorch);
         float drgIsRock = clamp(1.0 - drgIsOre - drgIsMetalOre - drgIsPlat - drgIsDirt - drgIsScorch, 0.0, 1.0);
 
         float drgStrata = sin(vWorldPos.y * 2.15 + sin(vWorldPos.x * 0.22 + vWorldPos.z * 0.2) * 2.0 + drgNoise(vWorldPos * 0.4) * 1.2) * 0.5 + 0.5;
@@ -240,17 +240,21 @@ transformed.z += cos(drgPh * 0.83 + 1.1) * 0.022 * drgHMask;\n`
           diffuseColor.rgb = mix(diffuseColor.rgb, jewelBase, drgIsOre);
         }
         float drgGoldFacet = 0.5;
+        float drgMagCrack = 0.0;
         if (drgIsMetalOre > 0.02) {
-          // 24K 纯金 & 锻铜赤铁矿脉：高纯度金属反射 + 锻打微锤纹 + 深古铜/黑铁凹缝对比
-          float goldHammer = drgNoise(vWorldPos * 7.0);
+          // 24K 纯金 & 深黑铁火山赤铁矿脉：锐利锤纹凹缝对比 + 黑铁炽红火山裂脉
+          float goldHammer = drgNoise(vWorldPos * 7.4);
           float goldMicro = drgNoise(vWorldPos * 20.0);
-          float goldCavity = smoothstep(0.05, 0.56, abs(drgNoise(vWorldPos * 3.2) * 2.0 - 1.0));
+          float goldCavity = smoothstep(0.06, 0.58, abs(drgNoise(vWorldPos * 3.4) * 2.0 - 1.0));
           drgGoldFacet = clamp(goldCavity * 0.65 + goldHammer * 0.35, 0.0, 1.0);
-          vec3 goldF0 = mix(vec3(0.76, 0.35, 0.028), vec3(1.00, 0.60, 0.088), 0.45 + 0.36 * goldHammer + 0.19 * goldMicro);
-          goldF0 *= (0.58 + 0.46 * goldCavity);
-          // 赤铁（Magnite）：深黑铁矿母质 + 炽热锻造赤铜高光金属脉
-          vec3 magF0 = mix(vec3(0.18, 0.08, 0.055), vec3(0.95, 0.34, 0.065), smoothstep(0.18, 0.82, drgGoldFacet));
-          magF0 *= (0.62 + 0.44 * goldMicro);
+          vec3 goldF0 = mix(vec3(0.68, 0.32, 0.024), vec3(0.98, 0.58, 0.082), 0.42 + 0.38 * goldHammer + 0.20 * goldMicro);
+          goldF0 *= (0.56 + 0.48 * goldCavity);
+          // 赤铁（Magnite）：深邃黑钢/炭黑重金属母质 + 炽热火山熔橙裂隙脉
+          float magSeam = abs(drgNoise(vWorldPos * 3.8 + vec3(goldHammer * 0.3)) * 2.0 - 1.0);
+          drgMagCrack = smoothstep(0.15, 0.025, magSeam) * smoothstep(0.32, 0.72, drgNoise(vWorldPos * 1.45 + 4.1)) * drgIsMagnite;
+          vec3 magF0 = mix(vec3(0.068, 0.072, 0.088), vec3(0.20, 0.21, 0.25), smoothstep(0.16, 0.84, drgGoldFacet));
+          magF0 *= (0.70 + 0.36 * goldMicro);
+          magF0 = mix(magF0, vec3(0.86, 0.24, 0.04), drgMagCrack * 0.85);
           vec3 metalF0 = mix(goldF0, magF0, drgIsMagnite);
           diffuseColor.rgb = mix(diffuseColor.rgb, metalF0, drgIsMetalOre);
         }
@@ -314,8 +318,8 @@ transformed.z += cos(drgPh * 0.83 + 1.1) * 0.022 * drgHMask;\n`
         vec3 drgTerrainRad = vec3(0.0);
         #if defined( USE_ENVMAP ) && defined( RE_IndirectSpecular )
           drgTerrainRad = radiance;
-          // 纯金/赤铁拉高环境镜面反射并平衡色温；冰壁与晶矿脉同步增强清晰镜面反光
-          vec3 metalRadBoost = mix(vec3(1.92, 1.48, 1.00), vec3(1.85, 1.35, 1.05), drgIsMagnite);
+          // 纯金/黑铁拉高环境镜面反射并平衡色温；冰壁与晶矿脉同步增强清晰镜面反光
+          vec3 metalRadBoost = mix(vec3(1.88, 1.44, 0.96), vec3(1.38, 1.44, 1.56), drgIsMagnite);
           radiance *= mix(vec3(1.0), metalRadBoost, drgIsMetalOre);
           float drgIceWall = step(3.5, uBiome) * (1.0 - drgSnowMask) * drgIsRock;
           radiance *= mix(1.0, 1.75, max(drgIsOre, drgIceWall));
@@ -333,23 +337,26 @@ transformed.z += cos(drgPh * 0.83 + 1.1) * 0.022 * drgHMask;\n`
         float drgFlatGlowScale = mix(mix(1.0, 0.22, drgIsOre), 0.16, drgIsMetalOre);
         vec3 drgEmissive = vColor.rgb * vGlow * uGlowScale * drgPulse * drgFlatGlowScale;
         if (drgIsOre > 0.05) {
-          // 1) 真实切割晶体纯白镜面反光（借用真实 PMREM 环境反射，随菲涅尔角跃升！）
-          float oreSpecF = 0.15 + 0.85 * drgFres;
-          drgLit += drgTerrainRad * oreSpecF * (0.55 + 0.65 * drgOreFacet) * drgIsOre;
-          // 2) 深层折射焦散核光 + 棱边折光高光 + 针尖碎钻闪点
-          drgEmissive += vColor.rgb * drgOreInner * clamp(vGlow, 0.2, 1.2) * uGlowScale * 0.78 * drgIsOre;
-          drgEmissive += (vColor.rgb * 0.85 + vec3(0.28)) * pow(1.0 - drgNdotV, 2.4) * (0.28 + 0.35 * clamp(vGlow, 0.0, 1.2)) * drgIsOre;
-          float drgViewTwinkle = pow(max(0.0, drgNoise(vWorldPos * 14.5 + drgV * 2.6 + vec3(0.0, uTime * 0.25, 0.0))), 11.0) * drgIsOre;
-          drgEmissive += (vColor.rgb + 0.65) * drgViewTwinkle * 1.15;
+          // 1) 真实切割晶体镜面反光（保留深邃饱和宝石本色，避免过曝发白！）
+          float oreSpecF = 0.12 + 0.88 * drgFres;
+          drgLit += drgTerrainRad * oreSpecF * (0.40 + 0.52 * drgOreFacet) * drgIsOre;
+          // 2) 深层折射焦散核光 + 饱和棱边折光 + 针尖碎钻闪点
+          drgEmissive += vColor.rgb * drgOreInner * clamp(vGlow, 0.15, 1.1) * uGlowScale * 0.56 * drgIsOre;
+          drgEmissive += (vColor.rgb * 0.92 + vec3(0.08)) * pow(1.0 - drgNdotV, 2.7) * (0.18 + 0.22 * clamp(vGlow, 0.0, 1.1)) * drgIsOre;
+          float drgViewTwinkle = pow(max(0.0, drgNoise(vWorldPos * 14.5 + drgV * 2.6 + vec3(0.0, uTime * 0.25, 0.0))), 11.5) * drgIsOre;
+          drgEmissive += (vColor.rgb + 0.52) * drgViewTwinkle * 0.95;
         }
         if (drgIsMetalOre > 0.05) {
-          // 真实 24K 金 / 锻造赤铁视角镜面闪耀：克制针尖镜面星点 + 极掠射金属边（绝不触发整片泛光）
+          // 真实 24K 金 / 火山黑铁视角镜面闪耀 + 赤铁炙热火山裂纹发光
           float gHeadSpec = pow(drgNdotV, 48.0) * (0.35 + 0.65 * drgGoldFacet);
           float gMicroGlint = pow(max(0.0, drgNoise(vWorldPos * 16.0 + drgV * 3.0)), 14.0) * (0.25 + 0.75 * drgNdotV);
-          vec3 mGlintCol = mix(vec3(1.12, 0.72, 0.16), vec3(1.18, 0.52, 0.14), drgIsMagnite);
-          vec3 mRimCol = mix(vec3(0.88, 0.52, 0.09), vec3(0.82, 0.32, 0.08), drgIsMagnite);
-          drgEmissive += mGlintCol * (gHeadSpec * 0.14 + gMicroGlint * 0.62) * drgIsMetalOre;
+          vec3 mGlintCol = mix(vec3(1.12, 0.72, 0.16), vec3(0.75, 0.82, 0.96), drgIsMagnite);
+          vec3 mRimCol = mix(vec3(0.88, 0.52, 0.09), vec3(0.45, 0.52, 0.66), drgIsMagnite);
+          drgEmissive += mGlintCol * (gHeadSpec * 0.14 + gMicroGlint * 0.58) * drgIsMetalOre;
           drgEmissive += mRimCol * pow(1.0 - drgNdotV, 4.5) * 0.12 * drgIsMetalOre;
+          if (drgMagCrack > 0.01) {
+            drgEmissive += vec3(1.65, 0.42, 0.05) * drgMagCrack * (0.85 + 0.2 * sin(uTime * 2.6 + vWorldPos.x));
+          }
         }
 
         // 熔火核心：炽热脉动熔岩裂隙（白黄高温中心 -> 橙红边缘，锐利自然）
@@ -454,22 +461,22 @@ transformed.z += cos(drgPh * 0.83 + 1.1) * 0.022 * drgHMask;\n`
         vec3 drgV = normalize(vViewPosition);
         float drgCNdotV = clamp(abs(dot(normal, drgV)), 0.0, 1.0);
         float drgCFres = pow(1.0 - drgCNdotV, 2.75);
-        // 1) 真实玻璃/切割水晶表面纯白+微色散镜面反光（PMREM 环境光板锐利倒影！）
-        float drgCSpecF = 0.16 + 0.84 * drgCFres;
-        vec3 drgCDisp = mix(vec3(0.90, 1.00, 1.14), vec3(1.14, 0.99, 0.88), clamp(drgCWNorm.y * 0.5 + 0.5, 0.0, 1.0));
-        vec3 drgCMirror = drgCrystalRad * drgCSpecF * drgCDisp * 1.15;
-        // 2) 内部全反射焦散核光 + 棱脊玻璃折光亮边（克制平光底噪，保持六棱切面立体锐利）
+        // 1) 真实玻璃/切割水晶表面镜面反光（保留深邃宝石原色，避免红晶发粉发白！）
+        float drgCSpecF = 0.12 + 0.88 * drgCFres;
+        vec3 drgCDisp = mix(vec3(0.92, 1.00, 1.12), vec3(1.12, 0.99, 0.90), clamp(drgCWNorm.y * 0.5 + 0.5, 0.0, 1.0));
+        vec3 drgCMirror = drgCrystalRad * drgCSpecF * drgCDisp * 0.84;
+        // 2) 内部全反射焦散核光 + 饱和棱脊折光亮边（克制白边冲淡，让红宝石/青晶锐利通透！）
         float drgCGlowAmt = clamp(vGlow, 0.0, 1.6);
-        vec3 drgCCaustic = drgCRawCol * (0.14 + 0.58 * drgCInner2 + 0.24 * drgCInner1) * (0.28 + 0.52 * drgCGlowAmt) * uGlowScale;
-        vec3 drgCEdge = mix(drgCRawCol * 1.05 + vec3(0.24), vec3(1.0), 0.52) * pow(1.0 - drgCNdotV, 2.15) * (0.42 + 0.34 * drgCGlowAmt);
-        float drgCSpark = pow(drgCNdotV, 44.0) * (0.35 + 0.65 * drgCInner1) * 0.42;
+        vec3 drgCCaustic = drgCRawCol * (0.18 + 0.56 * drgCInner2 + 0.22 * drgCInner1) * (0.28 + 0.52 * drgCGlowAmt) * uGlowScale;
+        vec3 drgCEdge = mix(drgCRawCol * 1.32, vec3(1.0), 0.16) * pow(1.0 - drgCNdotV, 2.55) * (0.34 + 0.28 * drgCGlowAmt);
+        float drgCSpark = pow(drgCNdotV, 46.0) * (0.35 + 0.65 * drgCInner1) * 0.36;
         vec3 drgCTot = drgLit + drgCMirror + drgCCaustic + drgCEdge + vec3(1.0) * drgCSpark;
         float drgPeak = max(drgCTot.r, max(drgCTot.g, drgCTot.b));
         float drgOver = max(0.0, drgPeak - 1.38);
         drgCTot *= 1.0 / (1.0 + drgOver * 0.36);
         outgoingLight = drgCTot;
-        // 3) 物理菲涅尔透明度：正视中心 44%~58% 半透明可清晰透视后方基座/洞壁，掠射角与高光面趋近 95% 实感镜面！
-        diffuseColor.a = clamp(0.42 + 0.52 * drgCFres + 0.14 * drgCInner1 + min(0.14, length(drgCMirror) * 0.16), 0.44, 0.96);
+        // 3) 物理菲涅尔透明度：正视中心 56%~66% 深宝石半透、掠射角与高光面趋近 97% 实感镜面！
+        diffuseColor.a = clamp(0.54 + 0.42 * drgCFres + 0.14 * drgCInner1 + min(0.14, length(drgCMirror) * 0.16), 0.56, 0.97);
         #include <opaque_fragment>
       `;
     } else if (isMetal) {
@@ -1283,12 +1290,14 @@ export class World {
         for (let i = i0; i <= i1; i++, b++) {
           if (d[b] <= 0) continue;
           const dist = Math.hypot(i - cx, dy, dz);
-          if (dist < inner || dist > outer) continue;
+          const jitter = isGold ? (this.noise.noise3(i * 0.55, j * 0.55, k * 0.55) * 0.5 + 0.5) * 0.65 : 0;
+          if (dist < inner || dist > outer + jitter) continue;
           const m = mat[b];
           if (m === MAT.BEDROCK || m === MAT.POD || m === MAT.EGG || m === MAT.COCOON || m === MAT.AQUARQ) continue;
           if (!isGold && MAT_INFO[m] && MAT_INFO[m].res) continue; // 普通爆破不覆盖未挖掉的矿脉
           if (m !== matId) {
             mat[b] = matId;
+            if (isGold && d[b] < 0.75) d[b] += 0.25 + jitter * 0.35; // 纯金弹坑呈现粗犷凹凸金壳！
             changed = true;
           }
         }
@@ -1815,7 +1824,9 @@ export class World {
             const cavity = clamp(0.95 - cAvg * 0.12, 0.68, 1.06);
             const sdfAo = clamp(1.12 - occ * 0.64, 0.36, 1.08) * cavity;
             const slopeTint = 0.86 + ony * 0.18;
-            const ao = m === MAT.ROCK || m === MAT.HARD || m === MAT.DIRT || m === MAT.SCORCH ? clamp(sdfAo * slopeTint, 0.34, 1.12) : 0.84 + sdfAo * 0.2;
+            const ao = m === MAT.ROCK || m === MAT.HARD || m === MAT.DIRT || m === MAT.SCORCH
+              ? clamp(sdfAo * slopeTint, 0.34, 1.12)
+              : clamp(0.48 + sdfAo * 0.60, 0.44, 1.15);
             ec[e * 3] = r * ao;
             ec[e * 3 + 1] = g * ao;
             ec[e * 3 + 2] = bl * ao;

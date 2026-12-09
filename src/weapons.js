@@ -392,7 +392,7 @@ export class WeaponSystem {
       const res = G.world.digSphere(x, y, z, o.digR, o.power || 3);
       if (!o.noScorch) G.world.scorchSphere(x, y, z, o.digR, o.scorchMat || MAT.SCORCH, o.scorchThick || 1.25);
       if (G.coop && G.coop.connected && G.coop.room) G.coop.sendEvent('dig', { x, y, z, r: o.digR, power: o.power || 3 });
-      G.mission.onDig(res, x, y, z);
+      G.mission.onDig(res, x, y, z, o.digR);
       const sh = G.world.shatterFloatingOre(x, y, z, Math.ceil(o.digR) + 2);
       if (sh.total > 0) G.mission.onAutoShatter(sh);
     }

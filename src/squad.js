@@ -342,6 +342,7 @@ export class SquadSystem {
   _botCollectOre(m, x, y, z, r = 1.8) {
     const G = this.G;
     const mined = G.world.digSphere(x, y, z, r, 2);
+    G.mission.destroyOutcropsNear(x, y, z, r);
     let gotAny = false;
     for (const k in mined) {
       const mid = Number(k);
