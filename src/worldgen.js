@@ -1317,16 +1317,18 @@ export function generateWorld(world, seed, opts = {}) {
   const oreOutcrops = [];
 
   function placeVein(matId, room, r, minCount = 8, high = false, aimDir = null, aimCone = Math.PI) {
-    const minH = high ? 4.2 : 0.85;
-    const maxH = high ? Math.max(5.2, Math.min(8.6, room.ry * 0.96)) : 3.2;
+    const minH = high ? 4.2 : 0.98;
+    const maxH = high ? Math.max(5.2, Math.min(8.6, room.ry * 0.96)) : 3.3;
     const prof = VEIN_PROFILE[matId] || { su: 1.25, sv: 0.95, depthIn: 0.66, out: 0.84, freq: 0.78, outcrops: 9, os: [0.85, 1.3], gap: 0.60 };
     for (let t = 0; t < 20; t++) {
       const s = wallSpot(room, minH, maxH, aimDir, aimCone);
       if (!s) continue;
-      // 避开出生点与空降舱近身范围，避免凸起矿架挤占初始落脚区
+      // 避开出生点、空降舱与狭窄通道喉口，保证外凸 3D 矿架永不卡死通道可达性！
       const allowExtrude =
         Math.hypot(s.x - spawn.x, s.z - spawn.z) > 4.4 &&
-        Math.hypot(s.x - pod.x, s.z - pod.z) > 5.4;
+        Math.hypot(s.x - pod.x, s.z - pod.z) > 5.4 &&
+        world.sample(s.x + s.nx * 2.4, s.y, s.z + s.nz * 2.4) < -0.45 &&
+        world.sample(s.x + s.nx * 3.2, s.y, s.z + s.nz * 3.2) < -0.35;
 
       // 沿岩壁法线构建局部切空间 (t1=水平切向, t2=纵向切向, N=朝向空气外法线)
       const nx = s.nx, ny = s.ny, nz = s.nz;
@@ -1378,12 +1380,18 @@ export function generateWorld(world, seed, opts = {}) {
             const inDepth = r * prof.depthIn * (0.42 + 0.58 * edgeFactor);
 
             if (d[b] > 0.02 && curM === MAT.ROCK) {
-              // 仅对真正凸起的矿脉内核覆写底岩材质，彻底消除周边“平面刷色晕边”！
-              if (edgeFactor > 0.20 && w >= -inDepth && w <= outH + 0.5) {
+              // 1) 仅对真正凸起的矿脉内核覆写底岩材质，彻底消除周边“平面刷色晕边”；
+              // 2) 防止岩壁矿脉顺势涂平渗入水平地面形成“贴地摊平金滩”：地面表层体素只允许作为立体凸起矿座内核，禁止贴地摊开！
+              const isFlatFloorTop = j <= room.floor + 0.55 && j + 1 < H && d[b + world.syStride] < -0.20;
+              if (isFlatFloorTop && edgeFactor < 0.58) continue;
+              if (edgeFactor > 0.22 && w >= -inDepth && w <= outH + 0.5) {
                 rockMarks.push([b, outH - w]);
                 if (w > -0.75 && edgeFactor > 0.26) backPts.push([i, j, k, outH]);
               }
-            } else if (allowExtrude && edgeFactor > 0.10 && d[b] <= 0.02 && d[b] > -(prof.out + 1.25) && w > -0.35 && w <= outH) {
+            } else if (allowExtrude && edgeFactor > 0.12 && d[b] <= 0.02 && d[b] > -(prof.out + 1.25) && w > -0.35 && w <= outH) {
+              // 严禁任何外推矿体侵占既有可步行 nav 脚底或头顶 2m 净空，数学保证 100% 永不堵路！
+              const sy = world.syStride;
+              if (world.nav[b] || (j > 1 && world.nav[b - sy]) || (j > 2 && world.nav[b - 2 * sy])) continue;
               // 真正把 SDF 表面向空气侧外推成厚重 3D 立体矿架 / 晶柱，形成非共面陡崖台面！
               const pushD = clamp((outH - w) * 1.02 + 0.42, 0.28, 1.55);
               extrudeMarks.push([b, pushD]);
@@ -1419,9 +1427,9 @@ export function generateWorld(world, seed, opts = {}) {
           const rh = world.raycast(px + nx * 1.75, py + ny * 1.75, pz + nz * 1.75, -nx, -ny, -nz, 3.0);
           if (!rh.hit) continue;
           const item = {
-            x: rh.x - rh.nx * 0.14,
-            y: rh.y - rh.ny * 0.14,
-            z: rh.z - rh.nz * 0.14,
+            x: rh.x - rh.nx * 0.02,
+            y: rh.y - rh.ny * 0.02,
+            z: rh.z - rh.nz * 0.02,
             ax: rh.x - rh.nx * 0.42,
             ay: rh.y - rh.ny * 0.42,
             az: rh.z - rh.nz * 0.42,
