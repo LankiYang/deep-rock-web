@@ -753,6 +753,15 @@ export class Game {
     this.enemies.setHazard(hz, fullCfg.mutator);
     this.director = new Director(this, hz, this.gen.spec, fullCfg.mutator);
     this.mission = new Mission(this, fullCfg);
+    // 生成洞窟穹顶蛰伏的捕食触手（+ 黄金矿潮或终末宝库稀有概率生成黄金巨爆虫！）
+    for (const lc of this.gen.leeches || []) {
+      this.enemies.spawn('leech', lc.x, lc.y, lc.z, { state: 'chase' });
+    }
+    const vault = (this.gen.rooms || []).find((r) => r.role === 'vault');
+    if (vault && Math.random() < (fullCfg.mutator === 'goldrush' ? 0.35 : 0.12)) {
+      const gy = this.world.groundBelow(vault.x, vault.floor + 3, vault.z, 6);
+      if (gy !== null) this.enemies.spawn('gold_detonator', vault.x, gy, vault.z, { state: 'chase' });
+    }
     const squadMode = fullCfg.squadMode || 'squad';
     if (squadMode === 'solo') {
       this.bosco = new Bosco(this, this.save.upgrades);

@@ -23,6 +23,7 @@ export const MAT = {
   POD: 18,
   AQUARQ: 19,
   AQUARQ_ROCK: 20,
+  SCORCH: 21,
 };
 
 // 资源 key（与存档/结算对应）
@@ -66,6 +67,7 @@ MAT_INFO[MAT.HARD] = { name: '致密岩', color: C('#3e424e'), glow: 0, hard: 3 
 MAT_INFO[MAT.POD] = { name: '空降舱', color: C('#9e7014'), glow: 0, hard: 99 };
 MAT_INFO[MAT.AQUARQ] = { name: '耀晶核', color: C('#36f2ff'), glow: 1.55, hard: 1 };
 MAT_INFO[MAT.AQUARQ_ROCK] = { name: '耀晶脉岩', color: C('#1f86c4'), glow: 0.64, hard: 1 };
+MAT_INFO[MAT.SCORCH] = { name: '焦黑炽岩', color: C('#1c1718'), glow: 0.16, hard: 1 };
 
 // ---------- 群系（还原深岩银河 5 大标志性地貌配色与大气纵深） ----------
 export const BIOMES = {

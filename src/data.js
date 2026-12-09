@@ -1,4 +1,4 @@
-// 游戏数据：职业 / 武器 / 敌人 / 升级 / 任务 / 异常词缀 / 深渊酒吧 / 图鉴 / 台词
+// 游戏数据：职业 / 武器 / 敌人 / 升级 / 任务 / 异常词缀 / 岩心酒馆 / 图鉴 / 台词
 
 export const CLASSES = {
   driller: {
@@ -79,43 +79,43 @@ export const CLASS_ORDER = ['driller', 'engineer', 'gunner', 'scout'];
 // ---------- 武器 ----------
 // ammo: 备弹；mag: 弹匣；dmg: 单发伤害；rpm: 射速；alt: 右键副功能说明
 export const WEAPONS = {
-  pickaxe: { name: '十字镐', kind: 'melee', icon: 'pickaxe', alt: '右键：重击劈砍（范围破岩）' },
+  pickaxe: { name: '十字镐', kind: 'melee', icon: 'pickaxe', armorBreak: 2.2, alt: '右键：重击劈砍（范围破岩）' },
   // 钻机手
   flamethrower: {
     name: 'MK-4 炙岩喷火器', kind: 'flame', icon: 'flamethrower',
     ammo: 320, dmg: 7.5, range: 12, cone: 0.28, burn: 16, burnTime: 3.4,
-    desc: '锥形烈焰，点燃敌人并在地面留下粘性火海。',
+    desc: '锥形烈焰，点燃敌人并在地面留下粘性火海；命中冻结目标触发「温度冲击」。',
     alt: '右键：喷射凝固汽油团',
   },
   cryocannon: {
     name: '急冻射线枪', kind: 'cryo', icon: 'cryocannon',
     ammo: 280, dmg: 2.2, range: 10, cone: 0.24, freeze: 0.095,
-    desc: '冻结敌人。冻结的敌人承受大幅额外伤害且粉碎。',
+    desc: '冻结敌人使其承受额外伤害；命中燃烧目标触发「温度冲击」200 破甲爆发！',
     alt: '右键：凝结冰矛（穿刺高伤，耗弹 25）',
   },
   drills: {
     name: '强化动力钻机', kind: 'drill', icon: 'drills',
-    heat: 8.0, digR: 1.85, dps: 75, range: 3.1,
-    desc: '双头螺旋钻持续粉碎岩层与敌人，注意过热。',
+    heat: 8.0, digR: 1.85, dps: 75, range: 3.1, armorBreak: 2.5,
+    desc: '双头螺旋钻持续粉碎岩层与重甲，注意过热。',
     alt: '右键：高压散热排气',
   },
   satchel: {
     name: 'C4 炸药包', kind: 'satchel', icon: 'satchel',
-    ammo: 3, dmg: 320, radius: 6.6, digR: 3.9,
+    ammo: 3, dmg: 320, radius: 6.6, digR: 3.9, armorBreak: 3.5,
     desc: '投出后显示红色警戒圈，右键远程引爆。',
     alt: '右键：引爆全部炸药包',
   },
   // 工程师
   shotgun: {
     name: '「断路器」霰弹枪', kind: 'hitscan', icon: 'shotgun',
-    ammo: 48, mag: 8, dmg: 9.5, pellets: 8, spread: 0.075, rpm: 95, reload: 1.75, range: 42, falloff: [11, 28],
+    ammo: 48, mag: 8, dmg: 9.5, pellets: 8, spread: 0.075, rpm: 95, reload: 1.75, range: 42, falloff: [11, 28], armorBreak: 1.55,
     desc: '近距离毁灭性打击，右键可发射收束重弹。',
     alt: '右键：双发收束重击',
   },
   launcher: {
     name: '「深核」榴弹发射器', kind: 'projectile', icon: 'launcher',
-    ammo: 18, mag: 6, dmg: 140, radius: 4.5, speed: 36, gravity: 15, rpm: 75, reload: 2.1,
-    desc: '抛物线榴弹，大范围高爆破岩。',
+    ammo: 18, mag: 6, dmg: 140, radius: 4.5, speed: 36, gravity: 15, rpm: 75, reload: 2.1, armorBreak: 2.6,
+    desc: '抛物线榴弹，大范围高爆破岩与碎甲。',
     alt: '右键：引爆空中榴弹（空爆）',
   },
   sentry: {
@@ -133,14 +133,14 @@ export const WEAPONS = {
   // 枪手
   minigun: {
     name: '「铅暴」转管机枪', kind: 'minigun', icon: 'minigun',
-    ammo: 750, dmg: 9.5, rpm: 960, spread: 0.034, spinUp: 0.48, weak: 1.3, range: 72, falloff: [28, 60], heatMax: 9.0,
+    ammo: 750, dmg: 9.5, rpm: 960, spread: 0.034, spinUp: 0.48, weak: 1.3, range: 72, falloff: [28, 60], heatMax: 9.0, armorBreak: 1.45,
     desc: '弹链直供无需换弹，预热后倾泻弹雨，注意枪管热量。',
     alt: '右键：保持枪管预热空转',
   },
   cannon: {
     name: '「飓风」火箭加农炮', kind: 'projectile', icon: 'cannon',
-    ammo: 24, mag: 6, dmg: 155, radius: 5.0, speed: 64, gravity: 4, rpm: 70, reload: 2.3,
-    desc: '重型火箭炮弹，大范围爆炸与破甲。',
+    ammo: 24, mag: 6, dmg: 155, radius: 5.0, speed: 64, gravity: 4, rpm: 70, reload: 2.3, armorBreak: 2.8,
+    desc: '重型火箭炮弹，大范围爆炸与强效碎甲。',
     alt: '右键：高速穿甲平射弹',
   },
   shieldgen: {
@@ -158,13 +158,13 @@ export const WEAPONS = {
   // 侦察兵
   rifle: {
     name: 'GK-7 脉冲步枪', kind: 'hitscan', icon: 'rifle',
-    ammo: 270, mag: 30, dmg: 14, pellets: 1, spread: 0.01, rpm: 520, reload: 1.5, range: 95, falloff: [42, 85], weak: 1.5,
+    ammo: 270, mag: 30, dmg: 14, pellets: 1, spread: 0.01, rpm: 520, reload: 1.5, range: 95, falloff: [42, 85], weak: 1.5, armorBreak: 1.15,
     desc: '高精度步枪，点射弱点威力惊人。',
     alt: '右键：精准开镜瞄准',
   },
   boomstick: {
     name: '「拼装」双管霰弹枪', kind: 'hitscan', icon: 'boomstick',
-    ammo: 40, mag: 2, dmg: 12, pellets: 10, spread: 0.105, rpm: 180, reload: 1.35, range: 32, falloff: [8, 22],
+    ammo: 40, mag: 2, dmg: 12, pellets: 10, spread: 0.105, rpm: 180, reload: 1.35, range: 32, falloff: [8, 22], armorBreak: 1.65,
     desc: '贴脸爆发极高，空中双发可利用「特制火药」反向推进。',
     alt: '右键：双管齐射（附带后坐飞跃）',
   },
@@ -192,7 +192,7 @@ export const GRENADES = {
   ifg: { name: '抑制力场雷', ammo: 5, radius: 6.8, duration: 9.0, desc: '大幅减速敌人，并使其承受 +35% 伤害。' },
 };
 
-// ---------- 敌人（10 种） ----------
+// ---------- 敌人（14 种） ----------
 export const ENEMIES = {
   swarmer: {
     name: '蜂拥幼虫', hp: 16, speed: 6.6, dmg: 5, radius: 0.34, height: 0.4, cost: 0.5, scale: 0.56, reach: 1.15,
@@ -201,13 +201,15 @@ export const ENEMIES = {
   },
   grunt: {
     name: '工兵异虫', hp: 90, speed: 4.1, dmg: 11, radius: 0.72, height: 0.95, cost: 2, scale: 1, reach: 1.75,
-    desc: '虫潮的中坚力量，会从岩壁和地下钻出包围你。',
-    tip: '发光的口器与头部是弱点（2 倍伤害）。',
+    armorType: 'light', armorHp: 32, armorMul: 0.78,
+    desc: '虫潮的中坚力量，背部覆有轻甲，会从岩壁和地下钻出包围你。',
+    tip: '发光的口器与头部是弱点（2 倍伤害），或用霰弹击碎轻甲。',
   },
   slasher: {
     name: '撕裂者', hp: 155, speed: 4.8, dmg: 18, radius: 0.8, height: 1.05, cost: 3, scale: 1.12, reach: 1.95,
-    desc: '前肢进化成骨质镰刀，攻击凶猛且会造成短暂减速。',
-    tip: '黑红条纹甲壳极易辨认，靠近前优先点杀。',
+    armorType: 'medium', armorHp: 58, armorMul: 0.68,
+    desc: '前肢进化成骨质镰刀，身披中甲，攻击凶猛且会造成短暂减速。',
+    tip: '黑红条纹甲壳极易辨认，靠近前优先点杀弱点或破甲。',
   },
   exploder: {
     name: '自爆虫', hp: 28, speed: 6.1, dmg: 52, radius: 0.6, height: 0.85, cost: 2, scale: 0.9, reach: 2.5,
@@ -231,8 +233,9 @@ export const ENEMIES = {
   },
   praetorian: {
     name: '禁卫异虫', hp: 620, speed: 3.1, dmg: 24, radius: 1.3, height: 1.7, cost: 10, scale: 1, reach: 2.85, armor: 0.42,
-    desc: '重甲巨虫，正面硬壳减伤极高，会喷吐腐蚀酸雾并蓄力冲撞。',
-    tip: '绕到背后攻击发光的翠绿腺体（2.6 倍弱点），或先用急冻枪冻结。',
+    armorType: 'heavy', armorHp: 145, armorMul: 0.38,
+    desc: '重甲巨虫，正面硬壳减伤极高，持续轰击可彻底打碎其重甲暴露躯体！',
+    tip: '绕到背后攻击发光的翠绿腺体（2.6 倍弱点），或用爆破/急冻+烈焰触发温度冲击。',
   },
   mactera: {
     name: '飞螳', hp: 145, speed: 6.4, dmg: 10, radius: 0.85, height: 0.8, cost: 4, scale: 1.0, reach: 22, flying: true, ranged: true,
@@ -243,6 +246,30 @@ export const ENEMIES = {
     name: '无畏巨虫', hp: 3000, speed: 3.6, dmg: 36, radius: 2.6, height: 3.3, cost: 0, scale: 1, reach: 5.2, boss: true, armor: 0.35,
     desc: '三阶段终极 Boss：拥有可击破的再生重甲壳，会冲撞穿岩、烈焰扇射、召唤幼虫与双连震地。',
     tip: '先打碎黄色重甲条暴露背部囊泡，震地时及时跳跃可躲避冲击波！',
+  },
+  oppressor: {
+    name: '铁甲压迫虫', hp: 880, speed: 2.85, dmg: 26, radius: 1.45, height: 1.85, cost: 13, scale: 1.08, reach: 3.1,
+    armorType: 'unbreakable', armorHp: 99999, armorMul: 0, digs: true, oppressor: true,
+    desc: '移动堡垒般的超重甲巨虫，正面厚盾可完全弹开实弹，并能掘岩前进、发动强击退震地波。',
+    tip: '正面子弹完全无效！绕背集火翠绿尾部弱点，或用十字镐重击、高爆与冰火温度冲击克制。',
+  },
+  detonator: {
+    name: '熔岩巨爆虫', hp: 1550, speed: 2.35, dmg: 56, radius: 1.95, height: 2.85, cost: 18, scale: 1, reach: 4.5,
+    digs: true, detonator: true,
+    desc: '浑身布满高爆熔岩囊泡的恐怖巨兽，能直接挖穿岩壁追猎矿工，死后将引发毁天灭地的球形巨爆！',
+    tip: '远距离点射背部 3 处发光囊泡（2.5 倍弱点），临死前迅速撤离 9 米以上；冻结击杀可使其哑火！',
+  },
+  gold_detonator: {
+    name: '黄金巨爆虫', hp: 1750, speed: 2.35, dmg: 56, radius: 1.95, height: 2.85, cost: 22, scale: 1, reach: 4.5,
+    digs: true, detonator: true, golden: true,
+    desc: '极度稀有的 24K 纯金变异巨爆虫！引爆瞬间会将整座 12 米直径的巨型球形弹坑岩壁全部镀为纯金矿脉！',
+    tip: '切勿冻结击杀！将其引入封闭岩洞中击杀引爆，即可收获一座价值连城的纯金矿坑！',
+  },
+  leech: {
+    name: '洞顶捕食触手', hp: 155, speed: 0, dmg: 16, radius: 0.72, height: 0.95, cost: 0, scale: 1, reach: 15,
+    ceiling: true,
+    desc: '蛰伏在黑暗洞窟穹顶的伏击捕食者，发现下方矿工后会垂下发光猩红触手将其吊起吞噬。',
+    tip: '进入黑暗大厅先打一发照明弹看清头顶！听到尖啸立刻奔跑躲开，或呼唤队友/岩蜂火速营救！',
   },
 };
 
@@ -299,7 +326,7 @@ export const MUTATORS = {
 };
 export const MUTATOR_ORDER = ['none', 'goldrush', 'lowgrav', 'rich', 'critweak', 'doublexp', 'swarm', 'lethal'];
 
-// ---------- 深渊酒吧：今日特饮（单次任务生效） ----------
+// ---------- 岩心酒馆：今日特饮（单次任务生效） ----------
 export const BEERS = [
   { id: 'redrock', name: '红岩烈酒', cost: 80, color: '#ff5a6a', desc: '下次任务最大生命值 +30%。', tag: '生命 +30%' },
   { id: 'darkmorkite', name: '暗黑墨晶黑啤', cost: 90, color: '#2adbd1', desc: '下次任务所有挖矿产出 +25%。', tag: '采矿 +25%' },
@@ -422,6 +449,10 @@ export const RADIO = {
   scan: ['声呐脉冲已发射。矿脉与目标已同步至全息雷达。'],
   noNitra: ['硝晶不足 80，无法呼叫补给仓。'],
   lootbug: ['那是只战利品甲虫。你可以按 E 摸摸它，或者……嗯，我什么也没说。'],
+  detonator: ['高能地震警报！侦测到熔岩巨爆虫正在凿穿岩壁——立刻拉开安全距离！'],
+  goldDetonator: ['扫描仪爆表了！前方出现极其稀有的黄金巨爆虫！让它在岩壁间引爆，整座坑都会变成纯金！'],
+  oppressor: ['侦测到铁甲压迫虫！它的正面重盾会弹开一切实弹，绕后攻击或使用爆破！'],
+  leechGrab: ['紧急警报！洞顶捕食触手抓住了矿工！全队立刻抬头集火营救！'],
 };
 
 export const TIPS = [
@@ -435,4 +466,6 @@ export const TIPS = [
   '遇到圆滚滚的战利品甲虫？按 E 抚摸它会掉金块，击杀会爆出大量硝晶与黄金',
   '携带虫卵或耀晶核时按左键可向前抛投，方便跨越地形或快速应战',
   '爆头与发光腺体都是弱点；遇到虫群守卫请优先点杀以解除周围减伤光环',
+  '冰火交替攻击可触发「温度冲击」造成 200 点无视护甲爆发；挖断矿脉背后岩石可触发整片悬空崩解！',
+  '进入黑暗大洞穴前记得朝洞顶打一发照明弹——小心蛰伏在穹顶的捕食触手！',
 ];

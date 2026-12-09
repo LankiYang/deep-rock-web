@@ -689,7 +689,8 @@ export class ThumbnailStudio {
     const accentMap = {
       swarmer: 0xe87a48, grunt: 0xd97882, slasher: 0xff524a, exploder: 0xffb838,
       spitter: 0x99f048, webspitter: 0xd070ff, warden: 0xff6ad5, praetorian: 0xa8f244,
-      mactera: 0x70c8ff, dreadnought: 0xff6e2e,
+      mactera: 0x70c8ff, dreadnought: 0xff6e2e, oppressor: 0x82ff4a,
+      detonator: 0xff7a1a, gold_detonator: 0xffe066, leech: 0xff3b52,
     };
     const rimHex = known ? (accentMap[id] || 0xd4d8dc) : 0xcfd6de;
     const bgA = known ? _tmpColor.setHex(rimHex).multiplyScalar(0.16).getHex() : 0x181a1d;

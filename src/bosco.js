@@ -6,6 +6,7 @@ import { clamp, damp, angleDiff } from './util.js';
 
 const _d = new THREE.Vector3();
 const _g = { x: 0, y: 0, z: 0 };
+const pGrabFocus = (G, e) => !!(G.player && G.player.grabbedBy === e);
 
 export class Bosco {
   constructor(G, upgrades = {}) {
@@ -189,23 +190,24 @@ export class Bosco {
     }
     const e = this.target;
     if (!e || e.dead || e.state === 'burrow') return false;
-    const ty = e.pos.y + (e.def.flying ? 0 : e.height * 0.55);
+    const ty = G.enemies.centerY(e);
     const dx = e.pos.x - this.pos.x, dy = ty - this.pos.y, dz = e.pos.z - this.pos.z;
     const dist = Math.hypot(dx, dy, dz) || 1;
-    if (dist > 26 || !w.los(this.pos.x, this.pos.y, this.pos.z, e.pos.x, ty, e.pos.z)) {
+    if (dist > 26 || (!focus && !w.los(this.pos.x, this.pos.y, this.pos.z, e.pos.x, ty, e.pos.z))) {
       if (!focus) this.target = null;
       return false;
     }
     this.yaw += angleDiff(this.yaw, Math.atan2(dx, dz)) * Math.min(1, 10 * dt);
     this.pitch = damp(this.pitch, clamp(-Math.atan2(dy, Math.hypot(dx, dz)), -0.9, 0.9), 9, dt);
     if (this.fireCd <= 0) {
-      this.fireCd = 0.22;
+      const rescue = pGrabFocus(G, e);
+      this.fireCd = rescue ? 0.12 : 0.22;
       this.gunSide *= -1;
       const sx = this.pos.x + Math.cos(this.yaw) * 0.22 * this.gunSide;
       const sy = this.pos.y - 0.18;
       const sz = this.pos.z - Math.sin(this.yaw) * 0.22 * this.gunSide;
-      const dmg = (focus ? 8.5 : 6.2) * (1 + 0.35 * this.dmgTier);
-      const res = e.damage(dmg, { type: 'bullet', silent: true, x: e.pos.x, y: ty, z: e.pos.z, dx: dx / dist, dy: dy / dist, dz: dz / dist });
+      const dmg = (rescue ? 26 : focus ? 8.5 : 6.2) * (1 + 0.35 * this.dmgTier);
+      const res = e.damage(dmg, { type: 'bullet', weak: rescue, silent: true, x: e.pos.x, y: ty, z: e.pos.z, dx: dx / dist, dy: dy / dist, dz: dz / dist });
       G.fx.tracer(sx, sy, sz, e.pos.x, ty, e.pos.z, 0x62f0ff, 0.026, 0.055);
       G.fx.burst(e.pos.x, ty, e.pos.z, 2, e.ichor, { speed: 2.5, life: 0.25, size: 0.16, grav: 5 });
       G.audio.play('boscoShot', { pos: this.pos, vol: 0.42 });
@@ -275,6 +277,21 @@ export class Bosco {
         this.mode = 'follow';
       }
       this._syncVisual(58, 18);
+      return;
+    }
+
+    // 最高优先级：玩家被洞顶捕食触手抓住时立刻升空紧急火力营救！
+    if (p.grabbedBy && !p.grabbedBy.dead) {
+      const lc = p.grabbedBy;
+      this.mode = 'attack';
+      this.target = lc;
+      this._flyToward(lc.pos.x + Math.cos(this.t * 2.5) * 3.0, lc.pos.y - 1.4, lc.pos.z + Math.sin(this.t * 2.5) * 3.0, 22, dt);
+      if (this.rocketCd <= 0) {
+        this.rocketCd = 11;
+        this.fireRocket(lc);
+      }
+      this._autoShoot(dt, lc);
+      this._syncVisual(54, 18);
       return;
     }
 

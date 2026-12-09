@@ -339,13 +339,15 @@ export class WeaponSystem {
       const wMul = r.weak ? Math.max(r.weakMul || 1.8, def.weak || 1.5) + (extra.weakBonus || 0) : 1;
       const mul = wMul * this.falloff(def, r.dist);
       const res = e.damage(baseDmg * mul, {
-        weak: r.weak, armor: r.armor, type: 'bullet',
+        weak: r.weak, armor: r.armor, armorBreak: def.armorBreak || 1, type: 'bullet',
         x: r.x, y: r.y, z: r.z, dx: _d.x, dy: _d.y, dz: _d.z,
         knock: extra.knock || 0,
       });
       killed = !!(res && res.killed);
-      G.fx.burst(r.x, r.y, r.z, r.weak ? 7 : 4, e.ichor, { speed: 3.5, life: 0.34, size: 0.2, grav: 6, sharp: r.weak });
-      G.hud.hitMarker(r.weak, killed);
+      if (!res || !res.deflected) {
+        G.fx.burst(r.x, r.y, r.z, r.weak ? 7 : 4, e.ichor, { speed: 3.5, life: 0.34, size: 0.2, grav: 6, sharp: r.weak });
+        G.hud.hitMarker(r.weak, killed);
+      }
     } else if (r.type === 'terrain') {
       if (r.mat === MAT.COCOON) {
         G.mission.hitCocoon(r.x, r.y, r.z, baseDmg * 0.25);
@@ -376,7 +378,7 @@ export class WeaponSystem {
         const k = clamp(1 - 0.65 * (dist / radius), 0, 1);
         const dx = e.pos.x - x, dy = e.pos.y + e.height * 0.5 - y, dz = e.pos.z - z;
         const l = Math.hypot(dx, dy, dz) || 1;
-        const res = e.damage(dmg * k, { type: 'explosive', x: e.pos.x, y: e.pos.y + e.height * 0.5, z: e.pos.z, dx: dx / l, dy: dy / l, dz: dz / l, knock: 7.5 * k });
+        const res = e.damage(dmg * k, { type: 'explosive', armorBreak: o.armorBreak || 2.8, x: e.pos.x, y: e.pos.y + e.height * 0.5, z: e.pos.z, dx: dx / l, dy: dy / l, dz: dz / l, knock: 7.5 * k });
         if (res && res.killed) G.hud.hitMarker(false, true);
       });
       G.mission.explodeProps(x, y, z, radius, dmg);
@@ -388,8 +390,11 @@ export class WeaponSystem {
     }
     if (o.digR) {
       const res = G.world.digSphere(x, y, z, o.digR, o.power || 3);
+      if (!o.noScorch) G.world.scorchSphere(x, y, z, o.digR, o.scorchMat || MAT.SCORCH, o.scorchThick || 1.25);
       if (G.coop && G.coop.connected && G.coop.room) G.coop.sendEvent('dig', { x, y, z, r: o.digR, power: o.power || 3 });
       G.mission.onDig(res, x, y, z);
+      const sh = G.world.shatterFloatingOre(x, y, z, Math.ceil(o.digR) + 2);
+      if (sh.total > 0) G.mission.onAutoShatter(sh);
     }
     const col = o.color || 0xff9a38;
     G.fx.burst(x, y, z, 24, col, { speed: 9, life: 0.46, size: 0.72, grav: 2, drag: 2.6, up: 2 });
@@ -414,7 +419,7 @@ export class WeaponSystem {
     const p = {
       kind, mesh, pos: mesh.position, vel: vel.clone(), gravity: o.gravity || 0, life: o.life || 6, radius: o.radius || 0.15,
       onHit: o.onHit || null, owner: o.owner || 'player', stuck: false, spin: o.spin || 0, trail: o.trail || null, t: 0,
-      airburst: !!o.airburst, removed: false,
+      airburst: !!o.airburst, removed: false, bounces: o.bounces || 0, bounceRest: o.bounceRest ?? 0.46,
     };
     this.projectiles.push(p);
     return p;
@@ -472,7 +477,21 @@ export class WeaponSystem {
         }
       }
       let remove = p.life <= 0;
-      if (hit && p.onHit) {
+      if (hit && hit.type === 'terrain' && p.bounces > 0 && p.vel.lengthSq() > 4.8) {
+        // 物理弹性反弹（照明弹撞岩壁叮当弹跳、滚落深坑！）
+        p.bounces--;
+        const vn = p.vel.x * hit.nx + p.vel.y * hit.ny + p.vel.z * hit.nz;
+        const rest = p.bounceRest;
+        p.vel.x = (p.vel.x - (1 + rest) * vn * hit.nx) * 0.78;
+        p.vel.y = (p.vel.y - (1 + rest) * vn * hit.ny) * 0.78;
+        p.vel.z = (p.vel.z - (1 + rest) * vn * hit.nz) * 0.78;
+        p.pos.set(hit.x + hit.nx * 0.16, hit.y + hit.ny * 0.16, hit.z + hit.nz * 0.16);
+        p.spin *= 0.72;
+        if (p.kind === 'flare') {
+          G.audio.play('flareBounce', { pos: hit, vol: 0.56, pitch: 0.92 + Math.random() * 0.25 });
+          G.fx.burst(hit.x, hit.y, hit.z, 5, 0xffc070, { speed: 3.2, life: 0.24, size: 0.14, sharp: true });
+        }
+      } else if (hit && p.onHit) {
         const keep = p.onHit(p, hit);
         if (keep === 'stick') {
           p.stuck = true;
@@ -501,7 +520,7 @@ export class WeaponSystem {
       haloSize: bright > 1.3 ? 3.8 : 2.6, haloAlpha: bright > 1.3 ? 0.34 : 0.26,
     };
     G.fx.sources.push(src);
-    this.flares.push({ mesh, src, life, max: life, base: src.intensity, col });
+    this.flares.push({ mesh, src, life, max: life, base: src.intensity, col, seed: Math.random() * 20 });
     if (this.flares.length > 10) this.removeFlare(0);
   }
 
@@ -527,7 +546,8 @@ export class WeaponSystem {
     _v.copy(_d).multiplyScalar(18);
     _v.y += 3.2;
     this.spawnProjectile('flare', _o, _v, {
-      gravity: 13, life: 5, radius: 0.12, spin: 10,
+      gravity: 13, life: 5, radius: 0.12, spin: 12, bounces: 2, bounceRest: 0.48,
+      trail: { color: 0xffb870, size: 0.11, life: 0.18 },
       onHit: (pr, h) => {
         this.addFlare(h.x + h.nx * 0.15, h.y + h.ny * 0.15, h.z + h.nz * 0.15, 1.08, this.stats.flareLife, 15);
         G.audio.play('flare', { pos: h, vol: 0.78 });
@@ -919,7 +939,7 @@ export class WeaponSystem {
     const G = this.G;
     const inp = G.input;
     const p = G.player;
-    const blocked = p.dead || p.downed || G.mission.inPod || G.mission.over || G.mission.state === 'dropping';
+    const blocked = p.dead || p.downed || !!p.grabbedBy || G.mission.inPod || G.mission.over || G.mission.state === 'dropping';
 
     if (!blocked) {
       for (let i = 0; i < this.slots.length; i++) if (inp.hit('Digit' + (i + 1))) this.select(i);
@@ -1011,8 +1031,14 @@ export class WeaponSystem {
     for (let i = this.flares.length - 1; i >= 0; i--) {
       const f = this.flares[i];
       f.life -= dt;
-      f.src.intensity = f.base * (f.life < 2.2 ? 0.35 + 0.65 * (f.life / 2.2) : 1);
-      if (Math.random() < dt * 7) {
+      if (f.life < 4.0) {
+        const frac = clamp(f.life / 4.0, 0, 1);
+        const stutter = f.life < 2.6 && Math.sin(f.life * 34 + f.seed) * Math.sin(f.life * 17 + f.seed * 0.5) > 0.32 ? 0.16 : 1.0;
+        f.src.intensity = f.base * (0.22 + 0.78 * frac) * stutter;
+      } else {
+        f.src.intensity = f.base;
+      }
+      if (Math.random() < dt * (f.life < 3.0 ? 12 : 7)) {
         G.fx.p(f.mesh.position.x, f.mesh.position.y, f.mesh.position.z, (Math.random() - 0.5) * 1.4, 0.8 + Math.random() * 1.2, (Math.random() - 0.5) * 1.4, 0.42, 0.11, 0.02, f.col, 0.9, 2.5, 1, true, true);
       }
       if (f.life <= 0) this.removeFlare(i);
@@ -1044,7 +1070,7 @@ export class WeaponSystem {
         const pz = r.type ? r.z : _o.z + _d.z * 2.5;
         const pDmg = 128 * this.stats.meleeMul * (this.stats.powerDmgMul || 1);
         G.enemies.forEachInRadius(px, py, pz, 3.1, (e) => {
-          const res = e.damage(pDmg, { type: 'melee', weak: true, x: e.pos.x, y: e.pos.y + e.height * 0.6, z: e.pos.z, dx: _d.x, dy: _d.y, dz: _d.z, knock: 12 });
+          const res = e.damage(pDmg, { type: 'melee', weak: true, armorBreak: 3.2, x: e.pos.x, y: e.pos.y + e.height * 0.6, z: e.pos.z, dx: _d.x, dy: _d.y, dz: _d.z, knock: 12 });
           e.slowT = Math.max(e.slowT, 1.4);
           e.slowMul = Math.min(e.slowMul, 0.35);
           G.fx.burst(e.pos.x, e.pos.y + e.height * 0.5, e.pos.z, 10, e.ichor, { speed: 5.5, life: 0.4, size: 0.25, grav: 7, sharp: true });
@@ -1055,6 +1081,8 @@ export class WeaponSystem {
         const res = G.world.digSphere(digX, digY, digZ, rad, 2 + (this.stats.digPowerBonus || 0));
         if (G.coop && G.coop.connected && G.coop.room) G.coop.sendEvent('dig', { x: digX, y: digY, z: digZ, r: rad, power: 2 });
         G.mission.onDig(res, px, py, pz, true);
+        const sh = G.world.shatterFloatingOre(digX, digY, digZ, Math.ceil(rad) + 2);
+        if (sh.total > 0) G.mission.onAutoShatter(sh);
         G.fx.ring(px, py, pz, 0xffe066, 0.4, 3.2, 0.3, false);
         G.fx.burst(px, py, pz, 16, 0xffe066, { speed: 7, life: 0.32, size: 0.2, grav: 6, sharp: true });
         G.fx.debris(px, py, pz, 12, G.world.biome.rockB, 6.2, 1.2);
@@ -1063,7 +1091,7 @@ export class WeaponSystem {
         G.fx.addShake(0.32);
         G.player.kick += 0.045;
       } else if (r.type === 'enemy') {
-        const res = r.enemy.damage(42 * this.stats.meleeMul * (r.weak ? 1.8 : 1), { weak: r.weak, armor: r.armor, type: 'melee', x: r.x, y: r.y, z: r.z, dx: _d.x, dy: _d.y, dz: _d.z, knock: 6.5 });
+        const res = r.enemy.damage(42 * this.stats.meleeMul * (r.weak ? 1.8 : 1), { weak: r.weak, armor: r.armor, armorBreak: 2.2, type: 'melee', x: r.x, y: r.y, z: r.z, dx: _d.x, dy: _d.y, dz: _d.z, knock: 6.5 });
         G.fx.burst(r.x, r.y, r.z, 8, r.enemy.ichor, { speed: 4, life: 0.35, size: 0.22, grav: 6 });
         G.audio.play('hit', { vol: 1 });
         G.hud.hitMarker(r.weak, res && res.killed);
@@ -1073,6 +1101,8 @@ export class WeaponSystem {
         const res = G.world.digSphere(digX, digY, digZ, rad, 1 + (this.stats.digPowerBonus || 0));
         if (G.coop && G.coop.connected && G.coop.room) G.coop.sendEvent('dig', { x: digX, y: digY, z: digZ, r: rad, power: 1 });
         G.mission.onDig(res, r.x, r.y, r.z, true);
+        const sh = G.world.shatterFloatingOre(digX, digY, digZ, 4);
+        if (sh.total > 0) G.mission.onAutoShatter(sh);
         G.fx.debris(r.x + r.nx * 0.2, r.y + r.ny * 0.2, r.z + r.nz * 0.2, 7, G.world.biome.rockB, 4.5, 0.95);
         G.fx.dust(r.x + r.nx * 0.3, r.y + r.ny * 0.3, r.z + r.nz * 0.3, 4, G.world.biome.rockC, 0.6, 1.3);
         G.fx.burst(r.x + r.nx * 0.1, r.y + r.ny * 0.1, r.z + r.nz * 0.1, 4, 0xffe4a0, { speed: 4.5, life: 0.18, size: 0.1, grav: 9, sharp: true });
@@ -1435,8 +1465,10 @@ export class WeaponSystem {
               if (!world.los(_m.x, _m.y, _m.z, e.pos.x, e.pos.y + e.height * 0.55, e.pos.z)) return;
               if (isFlame) {
                 const res = e.damage(def.dmg * 0.55 * mul, { type: 'fire', silent: true, x: e.pos.x, y: e.pos.y + e.height * 0.5, z: e.pos.z });
-                e.burn = Math.max(e.burn, def.burnTime);
-                e.burnDps = Math.max(e.burnDps, def.burn * mul);
+                if (!res || !res.thermal) {
+                  e.burn = Math.max(e.burn, def.burnTime);
+                  e.burnDps = Math.max(e.burnDps, def.burn * mul);
+                }
                 if (res && res.killed) G.hud.hitMarker(false, true);
               } else {
                 const res = e.damage(def.dmg * 0.5, { type: 'cryo', silent: true, x: e.pos.x, y: e.pos.y + e.height * 0.5, z: e.pos.z });
@@ -1487,6 +1519,8 @@ export class WeaponSystem {
             const res = world.digSphere(digX, digY, digZ, rad, 3);
             if (G.coop && G.coop.connected && G.coop.room) G.coop.sendEvent('dig', { x: digX, y: digY, z: digZ, r: rad, power: 3 });
             G.mission.onDig(res, r.x, r.y, r.z, false);
+            const sh = world.shatterFloatingOre(digX, digY, digZ, 4);
+            if (sh.total > 0) G.mission.onAutoShatter(sh);
             G.fx.debris(r.x + r.nx * 0.2, r.y + r.ny * 0.2, r.z + r.nz * 0.2, 4, G.world.biome.rockB, 5, 0.88);
             G.fx.dust(r.x + r.nx * 0.3, r.y + r.ny * 0.3, r.z + r.nz * 0.3, 2, G.world.biome.rockC, 0.55, 1.5);
             G.fx.burst(r.x, r.y, r.z, 2, 0xffd27a, { speed: 5, life: 0.14, size: 0.1, grav: 9, sharp: true });
@@ -1494,7 +1528,7 @@ export class WeaponSystem {
             G.audio.play('drill', { vol: 0.48 });
           }
           if (r.type === 'enemy') {
-            const res = r.enemy.damage(def.dps * dt, { type: 'melee', silent: true, dx: _d.x, dy: _d.y, dz: _d.z });
+            const res = r.enemy.damage(def.dps * dt, { type: 'melee', armorBreak: 2.5, silent: true, dx: _d.x, dy: _d.y, dz: _d.z });
             if (Math.random() < dt * 20) G.fx.burst(r.x, r.y, r.z, 3, r.enemy.ichor, { speed: 4, life: 0.28, size: 0.2, grav: 6 });
             if (res && res.killed) G.hud.hitMarker(false, true);
           }

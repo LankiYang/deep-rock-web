@@ -642,6 +642,120 @@ function buildDreadnought() {
   };
 }
 
+function buildOppressor() {
+  const c1 = 0x262d38, c2 = 0x3a4352, shield = 0x4c586b, dk = 0x171c24;
+  const body = merge([
+    SP(0.86, 2, c1, 0, 0, 1.06, -0.45, 1.44, 1.06, 1.54, 0, 0, 0, 0.04, O_CHITIN),
+    // 尾部深藏的翠绿发光弱点腺体（只能绕后或冰冻/爆破打击！）
+    SP(0.54, 2, 0x76ff48, 2.05, 0, 1.18, -1.48, 1.22, 0.92, 0.96, 0, 0, 0, 0.04, O_FLESH),
+    SP(0.32, 1, 0xd4ff80, 2.25, 0, 1.24, -1.82, 0.92, 0.72, 0.72, 0, 0, 0, 0, O_FLESH),
+    // 不可破坏超厚钛钢色重盾背甲 + 侧翼装甲裙板
+    CARAPACE(2.16, 0.68, 1.14, shield, 0.04, 0, 1.82, -0.25, 0.14, 0, 0, O_CHITIN),
+    CARAPACE(2.02, 0.66, 1.08, dk, 0, 0, 1.84, 0.56, 0.24, 0, 0, O_CHITIN),
+    CARAPACE(1.74, 0.62, 0.96, shield, 0.04, 0, 1.62, 1.26, 0.40, 0, 0, O_CHITIN),
+    CB(0.36, 0.88, 1.62, 0.08, shield, 0, 1.16, 1.22, 0.26, 0, 0.1, -0.22, O_CHITIN),
+    CB(0.36, 0.88, 1.62, 0.08, shield, 0, -1.16, 1.22, 0.26, 0, -0.1, 0.22, O_CHITIN),
+    // 正面厚重冲城推土盾头甲 + 粗壮骨角
+    CB(1.48, 0.86, 0.66, 0.12, shield, 0.04, 0, 1.08, 1.48, 0.22, 0, 0, O_CHITIN),
+    CN(0.22, 0.86, 6, BONE, 0, 0.62, 1.64, 1.68, 0.52, 0, -0.28, O_BONE),
+    CN(0.22, 0.86, 6, BONE, 0, -0.62, 1.64, 1.68, 0.52, 0, 0.28, O_BONE),
+    CN(0.18, 0.72, 6, BONE, 0, 0.66, 2.18, 0.25, -0.22, 0, -0.36, O_BONE),
+    CN(0.18, 0.72, 6, BONE, 0, -0.66, 2.18, 0.25, -0.22, 0, 0.36, O_BONE),
+    SP(0.56, 2, c2, 0, 0, 0.96, 0.56, 1.38, 1.0, 1.16, 0, 0, 0, 0.03, O_CHITIN),
+    ...mandibles(BONE, 0.66, 1.72, 0.42, 0.84, 0.14),
+    // 破岩重装前爪盾臂
+    SEG(0.76, 1.05, 0.82, 1.56, 1.78, 1.32, 0.42, dk, 0, 0.34, 7, O_CHITIN),
+    CARAPACE(0.68, 0.32, 0.96, shield, 0, 1.52, 1.44, 1.44, 0.2, 0.3, -0.55, O_CHITIN),
+    SEG(1.56, 1.78, 1.32, 1.68, 0.18, 1.92, 0.36, shield, 0, 0.18, 7, O_BONE),
+    SEG(-0.76, 1.05, 0.82, -1.56, 1.78, 1.32, 0.42, dk, 0, 0.34, 7, O_CHITIN),
+    CARAPACE(0.68, 0.32, 0.96, shield, 0, -1.52, 1.44, 1.44, 0.2, -0.3, 0.55, O_CHITIN),
+    SEG(-1.56, 1.78, 1.32, -1.68, 0.18, 1.92, 0.36, shield, 0, 0.18, 7, O_BONE),
+  ]);
+  const [A, Bq] = legPair(dk, c2, [0.42, -0.15, -0.68], 1.66, 0.19, 1.02, shield);
+  return {
+    body, legsA: A, legsB: Bq, scale: 1.08,
+    hits: [
+      { x: 0, y: 1.10, z: 1.35, r: 0.98, armor: 0.0 },
+      { x: 0, y: 1.18, z: 0.05, r: 1.42, armor: 0.0 },
+      { x: 0, y: 1.20, z: -1.52, r: 0.90, weak: 1.85 },
+    ],
+    pivotY: 1.02,
+  };
+}
+
+// 熔岩巨爆虫 / 稀有 24K 黄金巨爆虫（高耸巨型岩壳 + 6 颗剧烈脉动的发光爆炸囊泡！）
+function buildDetonator(golden = false) {
+  const c1 = golden ? 0x6b4b12 : 0x261a1a;
+  const c2 = golden ? 0xb8841e : 0x3e2420;
+  const arm = golden ? 0xf2be38 : 0x4e2d24;
+  const dk = golden ? 0x422d0a : 0x160e0e;
+  const pustA = golden ? 0xffe466 : 0xff7a1a;
+  const pustB = golden ? 0xfff6a8 : 0xffd24a;
+  const body = merge([
+    SP(1.08, 2, c1, 0, 0, 1.72, -0.58, 1.44, 1.24, 1.56, 0, 0, 0, 0.07, O_CHITIN),
+    SP(0.88, 2, c2, 0, 0, 1.62, 0.72, 1.36, 1.14, 1.24, 0, 0, 0, 0.05, O_CHITIN),
+    CARAPACE(2.45, 0.76, 1.32, arm, golden ? 0.12 : 0.04, 0, 2.66, -0.42, 0.16, 0, 0, O_CHITIN),
+    CARAPACE(2.08, 0.68, 1.14, dk, 0, 0, 2.52, 0.72, 0.28, 0, 0, O_CHITIN),
+    // 6 颗巨大的高能发光易爆囊泡（核心视觉辨识度 + 2.5 倍高回报弱点！）
+    SP(0.76, 2, pustA, 2.15, 0.96, 2.74, -0.35, 1.08, 1.04, 1.12, 0, 0, 0, 0.05, O_FLESH),
+    SP(0.76, 2, pustA, 2.15, -0.96, 2.74, -0.35, 1.08, 1.04, 1.12, 0, 0, 0, 0.05, O_FLESH),
+    SP(0.84, 2, pustB, 2.45, 0, 3.16, -0.92, 1.14, 1.08, 1.14, 0, 0, 0, 0.05, O_FLESH),
+    SP(0.58, 2, pustA, 2.05, 0.72, 2.38, -1.56, 1.04, 0.96, 1.06, 0, 0, 0, 0.04, O_FLESH),
+    SP(0.58, 2, pustA, 2.05, -0.72, 2.38, -1.56, 1.04, 0.96, 1.06, 0, 0, 0, 0.04, O_FLESH),
+    SP(0.56, 2, pustB, 2.35, 0, 2.68, 0.52, 1.05, 0.92, 1.05, 0, 0, 0, 0.04, O_FLESH),
+    // 炽裂熔岩巨首与口器
+    SP(0.56, 2, dk, 0, 0, 1.44, 1.72, 1.28, 0.96, 1.16, 0, 0, 0, 0.04, O_CHITIN),
+    SP(0.42, 1, pustB, 2.2, 0, 1.26, 2.26, 1.2, 0.56, 0.62, 0, 0, 0, 0, O_FLESH),
+    ...mandibles(golden ? 0xffe484 : BONE, 1.22, 2.32, 0.58, 1.38, 0.22, true),
+    // 前排破岩重击巨肢
+    SEG(0.86, 1.68, 0.85, 2.04, 2.68, 1.56, 0.48, dk, 0, 0.38, 7, O_CHITIN),
+    SP(0.36, 1, pustA, 1.85, 2.04, 2.68, 1.56, 1, 1, 1, 0, 0, 0, 0.03, O_FLESH),
+    SEG(2.04, 2.68, 1.56, 2.24, 0.16, 2.28, 0.40, arm, 0, 0.18, 7, O_CHITIN),
+    SEG(-0.86, 1.68, 0.85, -2.04, 2.68, 1.56, 0.48, dk, 0, 0.38, 7, O_CHITIN),
+    SP(0.36, 1, pustA, 1.85, -2.04, 2.68, 1.56, 1, 1, 1, 0, 0, 0, 0.03, O_FLESH),
+    SEG(-2.04, 2.68, 1.56, -2.24, 0.16, 2.28, 0.40, arm, 0, 0.18, 7, O_CHITIN),
+  ]);
+  const [A, Bq] = legPair(dk, arm, [0.45, -0.25, -0.95], 2.06, 0.26, 1.55, pustA);
+  return {
+    body, legsA: A, legsB: Bq, scale: 1,
+    hits: [
+      { x: 0, y: 1.62, z: -0.1, r: 1.72, armor: 0.72 },
+      { x: 0, y: 3.12, z: -0.88, r: 0.96, weak: 2.5 },
+      { x: 0.98, y: 2.74, z: -0.35, r: 0.84, weak: 2.5 },
+      { x: -0.98, y: 2.74, z: -0.35, r: 0.84, weak: 2.5 },
+    ],
+    pivotY: 1.55,
+  };
+}
+
+// 洞顶捕食触手（倒悬于黑暗穹顶的猩红捕食囊 + 发光裂口 + 倒刺抓捕瓣！）
+function buildLeech() {
+  const c1 = 0x4e1420, c2 = 0x7c1f2e, dk = 0x260a10;
+  const body = merge([
+    // 贴附穹顶的肌肉吸盘基座
+    LTH([[0.92, 0.02], [0.84, -0.18], [0.64, -0.44], [0.46, -0.76], [0.22, -0.92]], 10, c1, 0.08, 0, 0, 0, 0, 0, 0, 0.05, O_CHITIN),
+    // 垂挂的脉动猩红发光口囊核心
+    SP(0.42, 2, 0xff2e44, 2.35, 0, -0.66, 0, 1.02, 1.15, 1.02, 0, 0, 0, 0.03, O_FLESH),
+    TR(0.56, 0.085, c2, 0.25, 0, -0.32, 0, Math.PI / 2, 0, 0, 12, O_CHITIN),
+    // 4 片围绕囊体的暗红角质护瓣
+    ...[0, 1, 2, 3].map((i) => {
+      const a = (i * Math.PI) / 2 + Math.PI / 4;
+      return CN(0.20, 0.68, 6, dk, 0, Math.cos(a) * 0.56, -0.38, Math.sin(a) * 0.56, Math.PI + Math.sin(a) * 0.42, a, -Math.cos(a) * 0.42, O_CHITIN);
+    }),
+  ]);
+  const pincer = (phase) => merge([0, 1, 2].map((i) => {
+    const a = (i / 3) * Math.PI * 2 + phase;
+    return CN(0.11, 0.54, 5, 0xff7a7a, 0.85, Math.cos(a) * 0.30, -0.82, Math.sin(a) * 0.30, Math.PI + Math.sin(a) * 0.35, a, -Math.cos(a) * 0.35, O_BONE);
+  }));
+  return {
+    body, legsA: pincer(0), legsB: pincer(Math.PI / 3), scale: 1,
+    hits: [
+      { x: 0, y: -0.58, z: 0, r: 0.86, weak: 2.0 },
+    ],
+    pivotY: -0.52,
+  };
+}
+
 export function buildEnemyModels() {
   return {
     swarmer: buildSwarmer(),
@@ -654,6 +768,10 @@ export function buildEnemyModels() {
     praetorian: buildPraetorian(),
     mactera: buildMactera(),
     dreadnought: buildDreadnought(),
+    oppressor: buildOppressor(),
+    detonator: buildDetonator(false),
+    gold_detonator: buildDetonator(true),
+    leech: buildLeech(),
   };
 }
 

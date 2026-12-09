@@ -44,6 +44,9 @@ export class Mission {
     this.pod = { x: G.gen.pod.x, y: G.gen.pod.y, z: G.gen.pod.z };
     this.resupplies = [];
     this.eggItems = [];
+    this.nuggets = [];
+    this._nuggetGeo = null;
+    this._nuggetMats = new Map();
     this.lootbugs = [];
     this.hazardItems = [];
     this.beacons = [];
@@ -281,6 +284,7 @@ export class Mission {
         this.lootbugs.push({
           mesh, src, x: lb.x, y: lb.y, z: lb.z, yaw: lb.rot, golden: lb.golden,
           hp: lb.golden ? 55 : 40, dead: false, petCd: 0, petsLeft: 2, turnT: 1 + Math.random() * 3, hopT: 0, phase: Math.random() * 6,
+          eatenGold: 0, eatenNitra: 0,
         });
       }
     }
@@ -419,16 +423,31 @@ export class Mission {
     lb.dead = true;
     lb.mesh.visible = false;
     if (lb.src) lb.src.on = false;
-    const goldGain = lb.golden ? 48 + ((Math.random() * 22) | 0) : 14 + ((Math.random() * 10) | 0);
-    const nitraGain = lb.golden ? 16 : 12 + ((Math.random() * 10) | 0);
-    G.player.backpack.gold += goldGain;
-    this.nitra += nitraGain;
-    G.stats.mined += goldGain + nitraGain;
+    const bonusG = Math.round((lb.eatenGold || 0) * 1.5);
+    const bonusN = Math.round((lb.eatenNitra || 0) * 1.5);
+    const goldGain = (lb.golden ? 48 + ((Math.random() * 22) | 0) : 14 + ((Math.random() * 10) | 0)) + bonusG;
+    const nitraGain = (lb.golden ? 16 : 12 + ((Math.random() * 10) | 0)) + bonusN;
+    // 喷出肉眼可见的弹跳 3D 矿石块（磁吸拾取 + 附近其他甲虫也会跑来偷吃！）
+    const gChunks = lb.golden ? 5 : 3;
+    const nChunks = 2;
+    for (let i = 0; i < gChunks; i++) {
+      const a = (i / gChunks) * 6.28 + Math.random() * 0.5;
+      const sp = 2.6 + Math.random() * 2.4;
+      const amt = i === 0 ? goldGain - Math.floor(goldGain / gChunks) * (gChunks - 1) : Math.floor(goldGain / gChunks);
+      this.spawnNugget(lb.x, lb.y + 0.55, lb.z, 'gold', Math.max(1, amt), 0xf7c948, Math.cos(a) * sp, 3.6 + Math.random() * 2.2, Math.sin(a) * sp);
+    }
+    for (let i = 0; i < nChunks; i++) {
+      const a = (i / nChunks) * 6.28 + 0.9 + Math.random() * 0.5;
+      const sp = 2.4 + Math.random() * 2.1;
+      const amt = i === 0 ? nitraGain - Math.floor(nitraGain / nChunks) * (nChunks - 1) : Math.floor(nitraGain / nChunks);
+      this.spawnNugget(lb.x, lb.y + 0.55, lb.z, 'nitra', Math.max(1, amt), 0xe04b43, Math.cos(a) * sp, 3.2 + Math.random() * 2.0, Math.sin(a) * sp);
+    }
     G.audio.play('lootbugPop', { pos: lb, vol: 0.9 });
-    G.fx.debris(lb.x, lb.y + 0.45, lb.z, 10, 0xf7c948, 5.2, 0.85, true);
-    G.fx.debris(lb.x, lb.y + 0.45, lb.z, 7, 0xe04b43, 4.8, 0.8, true);
+    G.fx.debris(lb.x, lb.y + 0.45, lb.z, 8, 0xf7c948, 5.2, 0.85, true);
+    G.fx.debris(lb.x, lb.y + 0.45, lb.z, 6, 0xe04b43, 4.8, 0.8, true);
     G.fx.burst(lb.x, lb.y + 0.4, lb.z, 18, lb.golden ? 0xffe066 : 0xf7c948, { speed: 5.5, life: 0.55, size: 0.25, grav: 7, sharp: true });
-    G.hud.pickup(`${lb.golden ? '黄金' : ''}战利品甲虫：黄金 +${goldGain} · 硝晶 +${nitraGain}`, '#f7c948');
+    const bellyTxt = bonusG + bonusN > 0 ? '（吞矿 1.5× 增产！）' : '';
+    G.hud.pickup(`${lb.golden ? '黄金' : ''}战利品甲虫爆矿：黄金 ${goldGain} · 硝晶 ${nitraGain}${bellyTxt}`, '#f7c948');
   }
 
   triggerHazard(h) {
@@ -488,7 +507,7 @@ export class Mission {
       const rawCount = res[k];
       if (
         matId === MAT.AIR || matId === MAT.ROCK || matId === MAT.BEDROCK ||
-        matId === MAT.HARD || matId === MAT.DIRT || matId === MAT.PLATFORM || matId === MAT.POD
+        matId === MAT.HARD || matId === MAT.DIRT || matId === MAT.PLATFORM || matId === MAT.POD || matId === MAT.SCORCH
       ) continue;
       const info = MAT_INFO[matId];
       if (matId === MAT.EGG) {
@@ -535,6 +554,162 @@ export class Mission {
       // 矿物碎块真空吸附飞入背包！
       G.fx.debris(x, y, z, Math.min(5, Math.max(1, Math.ceil(count * 0.45))), hex, 3.8, 0.72, true);
       G.audio.play('mineral', { vol: 0.5, pitch: 0.85 + Math.random() * 0.45 });
+    }
+  }
+
+  // ---------- 3D 散落矿块（悬空矿脉崩解 / 战利品甲虫爆出 / 抚摸掉落） ----------
+  spawnNugget(x, y, z, resKey, amount, hex, vx = 0, vy = 2.8, vz = 0) {
+    const G = this.G;
+    if (!this._nuggetGeo) {
+      this._nuggetGeo = new THREE.DodecahedronGeometry(0.175, 0);
+    }
+    let mat = this._nuggetMats.get(hex);
+    if (!mat) {
+      mat = new THREE.MeshStandardMaterial({
+        color: hex,
+        emissive: hex,
+        emissiveIntensity: 0.46,
+        roughness: resKey === 'gold' ? 0.22 : 0.32,
+        metalness: resKey === 'gold' ? 0.92 : 0.28,
+        flatShading: true,
+      });
+      this._nuggetMats.set(hex, mat);
+    }
+    if (this.nuggets.length >= 68) {
+      this._collectNugget(this.nuggets.shift(), true);
+    }
+    const mesh = new THREE.Mesh(this._nuggetGeo, mat);
+    mesh.position.set(x, y, z);
+    mesh.rotation.set(Math.random() * 6, Math.random() * 6, Math.random() * 6);
+    mesh.scale.set(0.85 + Math.random() * 0.45, 0.75 + Math.random() * 0.45, 0.85 + Math.random() * 0.45);
+    G.scene.add(mesh);
+    const n = { mesh, x, y, z, vx, vy, vz, resKey, amount, hex, age: 0, grounded: false, spin: (Math.random() - 0.5) * 6.5 };
+    this.nuggets.push(n);
+    return n;
+  }
+
+  _collectNugget(n, silent = false) {
+    const G = this.G;
+    const p = G.player;
+    G.scene.remove(n.mesh);
+    if (n.resKey === 'redsugar') {
+      const healAmt = Math.max(4, Math.round(n.amount * 4.5));
+      p.heal(healAmt);
+      if (!silent) {
+        G.audio.play('heal', { vol: 0.65 });
+        G.hud.pickup(`红糖晶 +${healAmt} 生命`, '#ff6b8e');
+      }
+      return;
+    }
+    if (n.resKey === 'nitra') {
+      this.nitra += n.amount;
+      if (!silent) G.hud.pickup(`硝晶 +${n.amount}`, RES.nitra.color);
+    } else if (RES[n.resKey]) {
+      p.backpack[n.resKey] = (p.backpack[n.resKey] || 0) + n.amount;
+      if (!silent) G.hud.pickup(`${RES[n.resKey].name} +${n.amount}`, RES[n.resKey].color);
+    }
+    G.stats.mined += n.amount;
+    if (!silent) {
+      G.audio.play('mineral', { vol: 0.52, pitch: 0.95 + Math.random() * 0.4 });
+      G.fx.burst(n.x, n.y, n.z, 4, n.hex, { speed: 2.6, life: 0.28, size: 0.14, grav: 2, sharp: true });
+    }
+  }
+
+  onAutoShatter(sh) {
+    if (!sh || sh.total <= 0) return;
+    const G = this.G;
+    const mineMul = G.player.stats.mineMul || 1;
+    let cx = 0, cy = 0, cz = 0;
+    const pts = sh.points;
+    if (pts.length > 0) {
+      for (const pt of pts) { cx += pt.x; cy += pt.y; cz += pt.z; }
+      cx /= pts.length; cy /= pts.length; cz /= pts.length;
+    } else {
+      cx = G.player.pos.x; cy = G.player.pos.y + 1.2; cz = G.player.pos.z;
+    }
+
+    let spawnedAny = false;
+    for (const k in sh.counts) {
+      const matId = Number(k);
+      const raw = sh.counts[k];
+      const info = MAT_INFO[matId];
+      if (!info || !info.res) continue;
+      const totalAmt = Math.max(1, Math.round(raw * mineMul));
+      const hex = new THREE.Color(...info.color).getHex();
+      const chunks = Math.min(6, Math.max(1, Math.ceil(raw / 2)));
+      const matPts = pts.filter((pt) => pt.mat === matId);
+      for (let i = 0; i < chunks; i++) {
+        const pt = matPts[i % matPts.length] || { x: cx, y: cy, z: cz };
+        const amt = i === 0 ? totalAmt - Math.floor(totalAmt / chunks) * (chunks - 1) : Math.floor(totalAmt / chunks);
+        const a = Math.random() * 6.28;
+        const sp = 1.6 + Math.random() * 2.2;
+        this.spawnNugget(pt.x, pt.y, pt.z, info.res, Math.max(1, amt), hex, Math.cos(a) * sp, 1.8 + Math.random() * 2.4, Math.sin(a) * sp);
+      }
+      G.fx.burst(cx, cy, cz, Math.min(16, 4 + raw), hex, { speed: 5.2, life: 0.5, size: 0.24, grav: 6, sharp: true });
+      spawnedAny = true;
+    }
+    if (spawnedAny) {
+      G.audio.play('oreShatter', { pos: { x: cx, y: cy, z: cz }, vol: 0.9 });
+      G.hud.toast(`悬空矿脉崩解！掉落 ${sh.total} 份矿块`);
+    }
+  }
+
+  updateNuggets(dt) {
+    const G = this.G;
+    const w = G.world;
+    const p = G.player;
+    const px = p.pos.x, py = p.pos.y + 0.95, pz = p.pos.z;
+    const canPick = !p.dead && !p.downed;
+    for (let i = this.nuggets.length - 1; i >= 0; i--) {
+      const n = this.nuggets[i];
+      n.age += dt;
+      if (n.age > 85) {
+        this._collectNugget(n, true);
+        this.nuggets.splice(i, 1);
+        continue;
+      }
+      const dx = px - n.x, dy = py - n.y, dz = pz - n.z;
+      const dist = Math.hypot(dx, dy, dz);
+      // 短暂展示弹跳轨迹（0.32s）后磁吸飞入玩家背包！
+      if (canPick && n.age > 0.32 && dist < 3.2) {
+        if (dist < 0.85) {
+          this._collectNugget(n, false);
+          this.nuggets.splice(i, 1);
+          continue;
+        }
+        const pull = 12 + (3.2 - dist) * 5.5;
+        n.vx = (dx / dist) * pull;
+        n.vy = (dy / dist) * pull;
+        n.vz = (dz / dist) * pull;
+        n.grounded = false;
+      }
+      if (!n.grounded) {
+        n.vy -= 18 * dt;
+        const nx = n.x + n.vx * dt, ny = n.y + n.vy * dt, nz = n.z + n.vz * dt;
+        if (w.sample(nx, ny - 0.16, nz) > 0) {
+          if (Math.abs(n.vy) < 1.8) {
+            n.grounded = true;
+            n.vx = n.vy = n.vz = 0;
+            const gy = w.groundBelow(n.x, n.y + 0.45, n.z, 2.5);
+            if (gy !== null) n.y = gy + 0.16;
+          } else {
+            n.vy = -n.vy * 0.42;
+            n.vx *= 0.52;
+            n.vz *= 0.52;
+          }
+        } else {
+          n.x = nx; n.y = ny; n.z = nz;
+        }
+        n.mesh.position.set(n.x, n.y, n.z);
+        n.mesh.rotation.x += n.spin * dt;
+        n.mesh.rotation.y += n.spin * 0.8 * dt;
+      } else {
+        n.mesh.position.set(n.x, n.y + Math.sin(this.t * 3.2 + i) * 0.03, n.z);
+        n.mesh.rotation.y += dt * 1.4;
+      }
+      if (Math.random() < dt * 2.2) {
+        G.fx.p(n.x, n.y + 0.12, n.z, 0, 0.5, 0, 0.35, 0.08, 0.02, n.hex, 0.85, 0, 0.5, true, true);
+      }
     }
   }
 
@@ -757,11 +932,10 @@ export class Mission {
           lb.petsLeft--;
           const g = lb.golden ? 10 : 4;
           const n = 3;
-          p.backpack.gold += g;
-          this.nitra += n;
-          G.stats.mined += g + n;
-          G.fx.debris(lb.x, lb.y + 0.55, lb.z, 3, 0xf7c948, 3.2, 0.65, true);
-          G.hud.pickup(`摸了摸战利品甲虫！黄金 +${g} · 硝晶 +${n}`, '#ffe066');
+          const a = Math.random() * 6.28;
+          this.spawnNugget(lb.x, lb.y + 0.6, lb.z, 'gold', g, 0xf7c948, Math.cos(a) * 2.1, 3.2, Math.sin(a) * 2.1);
+          this.spawnNugget(lb.x, lb.y + 0.6, lb.z, 'nitra', n, 0xe04b43, -Math.cos(a) * 2.1, 3.0, -Math.sin(a) * 2.1);
+          G.hud.pickup(`摸了摸战利品甲虫！抖出黄金 ${g} · 硝晶 ${n}`, '#ffe066');
         } else {
           G.hud.toast('战利品甲虫开心地发出了咕噜声~');
         }
@@ -1255,6 +1429,7 @@ export class Mission {
     }
 
     this.updateMule(dt);
+    this.updateNuggets(dt);
     this.updateLootbugs(dt);
     this.updateHazards(dt);
 
@@ -1354,11 +1529,31 @@ export class Mission {
       if (lb.petCd > 0) lb.petCd -= dt;
       if (lb.hopT > 0) lb.hopT = Math.max(0, lb.hopT - dt);
       lb.turnT -= dt;
-      if (lb.turnT <= 0) {
+      // 战利品甲虫会被附近散落的黄金/硝晶矿块吸引，啃食后腹中增产 1.5 倍！
+      let targetNugget = null, targetIdx = -1, bestNd = 8.5;
+      for (let ni = 0; ni < this.nuggets.length; ni++) {
+        const ng = this.nuggets[ni];
+        if (ng.age < 0.8 || (ng.resKey !== 'gold' && ng.resKey !== 'nitra')) continue;
+        const nd = Math.hypot(ng.x - lb.x, ng.y - lb.y, ng.z - lb.z);
+        if (nd < bestNd) { bestNd = nd; targetNugget = ng; targetIdx = ni; }
+      }
+      if (targetNugget) {
+        const wantYaw = Math.atan2(targetNugget.x - lb.x, targetNugget.z - lb.z);
+        lb.yaw += angleDiff(lb.yaw, wantYaw) * Math.min(1, 5 * dt);
+        if (bestNd < 0.95) {
+          if (targetNugget.resKey === 'gold') lb.eatenGold = (lb.eatenGold || 0) + targetNugget.amount;
+          else lb.eatenNitra = (lb.eatenNitra || 0) + targetNugget.amount;
+          G.scene.remove(targetNugget.mesh);
+          this.nuggets.splice(targetIdx, 1);
+          lb.hopT = 0.36;
+          G.audio.play('lootbugPet', { pos: lb, vol: 0.52, pitch: 0.8 });
+          G.fx.burst(lb.x, lb.y + 0.5, lb.z, 5, targetNugget.hex, { speed: 2.2, life: 0.3, size: 0.14, grav: 4, sharp: true });
+        }
+      } else if (lb.turnT <= 0) {
         lb.turnT = 2.5 + Math.random() * 4;
         lb.yaw += (Math.random() - 0.5) * 2.2;
       }
-      const sp = 0.65;
+      const sp = targetNugget ? 1.15 : 0.65;
       const nx = lb.x + Math.sin(lb.yaw) * sp * dt;
       const nz = lb.z + Math.cos(lb.yaw) * sp * dt;
       if (w.sample(nx, lb.y + 0.45, nz) < -0.1) {
@@ -1513,6 +1708,11 @@ export class Mission {
     }
     if (this.state === 'extract' || this.state === 'pod') list.push({ x: this.pod.x, z: this.pod.z, icon: '舱', color: '#7dffb0', label: '撤离舱' });
     if (G.enemies.boss) list.push({ x: G.enemies.boss.pos.x, z: G.enemies.boss.pos.z, icon: '王', color: '#ff5a3a', label: '无畏巨虫' });
+    for (const e of G.enemies.list) {
+      if (!e.dead && e.def.detonator) {
+        list.push({ x: e.pos.x, z: e.pos.z, icon: e.def.golden ? '金' : '爆', color: e.def.golden ? '#ffe066' : '#ff7a1a', label: e.name });
+      }
+    }
     for (const r of this.resupplies) if (r.uses > 0) list.push({ x: r.x, z: r.z, icon: '补', color: '#7dffb0', label: '补给仓' });
     if (G.squad) {
       for (const sm of G.squad.members) {
@@ -1527,6 +1727,7 @@ export class Mission {
     const p = G.player;
     const m = this.mule;
     if (this.over || p.dead || p.downed) return null;
+    if (p.grabbedBy) return '被洞顶捕食触手缠住！队友与岩蜂正在紧急集火营救…';
     const downedAlly = G.squad && G.squad.findDownedNear(p.pos, 3.0);
     if (downedAlly) return `[E] 救援倒地队友 · ${downedAlly.name}`;
     if (p.zip) return '[空格] 跳离滑索 · [E] 反向 · [Shift] 加速';
@@ -1572,6 +1773,11 @@ export class Mission {
     this.clearBeacons();
     for (const m of this.propMeshes) G.scene.remove(m);
     for (const it of this.eggItems) G.scene.remove(it.mesh);
+    for (const n of this.nuggets) G.scene.remove(n.mesh);
+    this.nuggets.length = 0;
+    if (this._nuggetGeo) { this._nuggetGeo.dispose(); this._nuggetGeo = null; }
+    for (const mat of this._nuggetMats.values()) mat.dispose();
+    this._nuggetMats.clear();
     for (const r of this.resupplies) {
       G.scene.remove(r.mesh);
       if (r.beacon) {

@@ -64,6 +64,8 @@ export class Player {
     this.mantleCd = 0;
     this.fovOffset = 0;
     this.regenDisabled = false;
+    this.grabbedBy = null;
+    this.leechDropGrace = 0;
   }
 
   eye(out) {
@@ -91,6 +93,7 @@ export class Player {
     const G = this.G;
     let dmg = amount;
     if (type === 'fall') {
+      if (this.leechDropGrace > 0) return;
       dmg *= this.stats.fallMul || 1;
       // 冰封岩层深坑厚积雪缓冲垫：大幅减免高处跃下伤害
       if (G.world && G.world.biome && G.world.biome.id === 'glacial' && G.gen && G.gen.snowZones && G.gen.snowZones.length) {
@@ -177,6 +180,7 @@ export class Player {
     const grav = BASE_GRAV * (this.stats.gravMul || 1);
 
     if (this.graceT > 0) this.graceT -= dt;
+    if (this.leechDropGrace > 0) this.leechDropGrace -= dt;
     if (this.mantleCd > 0) this.mantleCd -= dt;
     if (this.slowT > 0) {
       this.slowT -= dt;
@@ -194,6 +198,26 @@ export class Player {
       this.eyeH = damp(this.eyeH, 0.45, 5, dt);
       this.applyCamera(dt);
       return;
+    }
+
+    // 被洞顶捕食触手抓起时：缓慢仰视洞顶、禁止常规走动，若无存活队友/岩蜂则可狂按空格强行挣脱！
+    if (this.grabbedBy) {
+      if (this.grabbedBy.dead) {
+        this.grabbedBy = null;
+        this.leechDropGrace = 2.0;
+      } else {
+        this.sprinting = false;
+        this.onGround = false;
+        this.vel.set(0, 0, 0);
+        this.pitch = damp(this.pitch, 1.12, 3.5, dt);
+        this.roll = damp(this.roll, Math.sin(G.time * 6) * 0.08, 6, dt);
+        const hasRescuer = (G.bosco && G.bosco.mode !== 'revive') || (G.squad && G.squad.hasAliveAlly());
+        if (!hasRescuer && (inp.hit('Space') || inp.hit('KeyE') || inp.mouse.pressed[0])) {
+          this.grabbedBy.damage(45, { type: 'melee', weak: true });
+        }
+        this.applyCamera(dt);
+        return;
+      }
     }
 
     // ---- 视角 ----

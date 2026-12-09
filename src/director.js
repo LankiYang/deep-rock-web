@@ -3,10 +3,10 @@ import { ENEMIES } from './data.js';
 
 const WEIGHTS = {
   1: { grunt: 6, swarmer: 5, slasher: 1.2, webspitter: 0.8 },
-  2: { grunt: 6, swarmer: 5, slasher: 2.2, spitter: 1.5, webspitter: 1.4, exploder: 1.5, mactera: 1.1, warden: 0.35 },
-  3: { grunt: 6, swarmer: 5, slasher: 3.0, spitter: 2.4, webspitter: 1.9, exploder: 2.0, mactera: 2.1, warden: 0.6, praetorian: 0.55 },
-  4: { grunt: 6, swarmer: 6, slasher: 3.6, spitter: 3.0, webspitter: 2.4, exploder: 2.5, mactera: 3.0, warden: 0.85, praetorian: 0.95 },
-  5: { grunt: 6, swarmer: 6, slasher: 4.2, spitter: 3.5, webspitter: 2.8, exploder: 3.0, mactera: 3.5, warden: 1.1, praetorian: 1.45 },
+  2: { grunt: 6, swarmer: 5, slasher: 2.2, spitter: 1.5, webspitter: 1.4, exploder: 1.5, mactera: 1.1, warden: 0.35, detonator: 0.08 },
+  3: { grunt: 6, swarmer: 5, slasher: 3.0, spitter: 2.4, webspitter: 1.9, exploder: 2.0, mactera: 2.1, warden: 0.6, praetorian: 0.55, oppressor: 0.24, detonator: 0.14 },
+  4: { grunt: 6, swarmer: 6, slasher: 3.6, spitter: 3.0, webspitter: 2.4, exploder: 2.5, mactera: 3.0, warden: 0.85, praetorian: 0.95, oppressor: 0.42, detonator: 0.22 },
+  5: { grunt: 6, swarmer: 6, slasher: 4.2, spitter: 3.5, webspitter: 2.8, exploder: 3.0, mactera: 3.5, warden: 1.1, praetorian: 1.45, oppressor: 0.62, detonator: 0.30 },
 };
 
 export class Director {
@@ -25,6 +25,7 @@ export class Director {
     const freqMul = mutator === 'swarm' ? 0.72 : 1;
     this.swarmT = (52 + Math.random() * 18) * spec.time * freqMul;
     this.swarmWarned = false;
+    this.rumbleT = 0;
     this.swarmActive = 0;
     this.swarms = 0;
     this.continuous = false;
@@ -134,6 +135,14 @@ export class Director {
         q.t = 1.0;
         continue;
       }
+      if (q.type === 'detonator' || q.type === 'gold_detonator') {
+        m.radio(q.type === 'gold_detonator' ? 'goldDetonator' : 'detonator');
+        G.audio.play('roar', { pos: e.pos, vol: 1, ref: 24, pitch: 0.62 });
+        G.hud.banner(q.type === 'gold_detonator' ? '稀有目标 · 黄金巨爆虫' : '高危目标 · 熔岩巨爆虫', q.type === 'gold_detonator' ? '引入岩洞引爆可生成 24K 纯金矿坑！' : '正在掘穿岩壁逼近 · 远距离点射囊泡！');
+      } else if (q.type === 'oppressor' && !this._oppAnnounced) {
+        this._oppAnnounced = true;
+        m.radio('oppressor');
+      }
       this.queue.splice(i, 1);
     }
 
@@ -150,13 +159,31 @@ export class Director {
       }
     }
 
-    // 周期虫潮
+    // 周期虫潮（6 秒前兆：地壳隆隆低频震颤 + 洞顶簌簌落石掉灰！）
     if (m.state === 'active' || m.state === 'extract_ready') {
       this.swarmT -= dt * aquarqScale;
-      if (this.swarmT < 6 && !this.swarmWarned) {
-        this.swarmWarned = true;
-        G.audio.play('alarm');
-        G.hud.banner('虫群逼近', '6 秒后抵达');
+      if (this.swarmT < 6 && this.swarmT > 0) {
+        if (!this.swarmWarned) {
+          this.swarmWarned = true;
+          this.rumbleT = 0.15;
+          G.audio.play('alarm');
+          G.audio.play('swarmRumble', { vol: 0.92 });
+          G.hud.banner('虫群逼近', '洞壁剧烈震颤 · 6 秒后抵达');
+        }
+        this.rumbleT -= dt;
+        if (this.rumbleT <= 0) {
+          this.rumbleT = 0.58 + Math.random() * 0.28;
+          const intensity = 1 - this.swarmT / 6;
+          G.fx.addShake(0.08 + intensity * 0.16);
+          const pp = G.player.pos;
+          for (let k = 0; k < 2; k++) {
+            const rx = pp.x + (Math.random() - 0.5) * 11;
+            const rz = pp.z + (Math.random() - 0.5) * 11;
+            const ry = pp.y + 4.8 + Math.random() * 2.4;
+            G.fx.debris(rx, ry, rz, 3, G.world.biome.rockB, 1.3, 0.72);
+            G.fx.dust(rx, ry - 0.5, rz, 2, G.world.biome.rockC, 0.7, 1.4);
+          }
+        }
       }
       if (this.swarmT <= 0) this.triggerSwarm(1, true);
     }

@@ -1,6 +1,7 @@
-// 敌人系统：10 种异虫 + 三阶段破甲无畏巨虫、寻路、打洞出土、状态效果、粘性火海、图鉴解锁
+// 敌人系统：14 种异虫（含熔岩/黄金巨爆虫、铁甲压迫虫、洞顶捕食触手与三阶段无畏巨虫）、温度冲击、分层破甲
 import * as THREE from 'three';
 import { ENEMIES } from './data.js';
+import { MAT } from './materials.js';
 import { buildEnemyModels } from './models.js';
 import { raySphere, damp, clamp, angleDiff } from './util.js';
 
@@ -14,16 +15,20 @@ const _q = new THREE.Quaternion();
 const _p = new THREE.Vector3();
 const _s = new THREE.Vector3();
 const _e = new THREE.Euler();
+const _down = new THREE.Vector3(0, -1, 0);
+const _vdir = new THREE.Vector3();
 const _np = { x: 0, y: 0, z: 0 };
 const _g = { x: 0, y: 0, z: 0 };
 
 const CAP = {
   swarmer: 110, grunt: 72, slasher: 42, exploder: 40, spitter: 30,
   webspitter: 30, warden: 12, praetorian: 14, mactera: 32, dreadnought: 4,
+  oppressor: 8, detonator: 4, gold_detonator: 2, leech: 10,
 };
 const ICHOR = {
   swarmer: 0xd8a04a, grunt: 0xb8e04a, slasher: 0xe05a4a, exploder: 0xff9a2a, spitter: 0x9dff4a,
   webspitter: 0xc870ff, warden: 0xff6ad5, praetorian: 0xd8ff5a, mactera: 0x7ab8ff, dreadnought: 0xffa030,
+  oppressor: 0x82ff4a, detonator: 0xff8a24, gold_detonator: 0xffe066, leech: 0xff3b52,
 };
 
 export class EnemySystem {
@@ -59,6 +64,31 @@ export class EnemySystem {
     this.mutator = 'none';
     this.killStreak = 0;
     this.streakT = 0;
+    this._tentGeo = new THREE.CylinderGeometry(0.065, 0.048, 1, 7);
+    this._tentMat = new THREE.MeshBasicMaterial({ color: 0xff3850 });
+    this._clawGeo = new THREE.OctahedronGeometry(0.24, 0);
+    this._clawMat = new THREE.MeshBasicMaterial({ color: 0xff7080 });
+  }
+
+  centerY(e) {
+    return e.def.ceiling ? e.pos.y - 0.55 : e.def.flying ? e.pos.y : e.pos.y + e.height * 0.5;
+  }
+
+  _cleanupEnemyExtras(e) {
+    const G = this.G;
+    if (e.glowSrc) {
+      const k = G.fx.sources.indexOf(e.glowSrc);
+      if (k >= 0) G.fx.sources.splice(k, 1);
+      e.glowSrc = null;
+    }
+    if (e.tentMesh) {
+      G.scene.remove(e.tentMesh);
+      e.tentMesh = null;
+    }
+    if (e.clawMesh) {
+      G.scene.remove(e.clawMesh);
+      e.clawMesh = null;
+    }
   }
 
   setHazard(h, mutator = 'none') {
@@ -89,6 +119,8 @@ export class EnemySystem {
   }
 
   clear() {
+    for (const e of this.list) this._cleanupEnemyExtras(e);
+    if (this.G.player) this.G.player.grabbedBy = null;
     this.list.length = 0;
     this.pending.length = 0;
     this.patches.length = 0;
@@ -129,11 +161,50 @@ export class EnemySystem {
       fuse: 0, orbit: Math.random() * 6.28, orbitDir: Math.random() < 0.5 ? 1 : -1, burst: 0,
       sprayCd: 2, chargeCd: 4 + Math.random() * 3, charge: null,
       boss: !!def.boss, weakMul: 1, armorOff: 0, atkDur: 0.34, spawnY: y, hitT: 99, name: def.name,
+      armorType: def.armorType || null,
+      maxArmorHp: def.armorHp ? Math.round(def.armorHp * hz.hp * (elite ? 1.45 : 1)) : 0,
+      armorHp: def.armorHp ? Math.round(def.armorHp * hz.hp * (elite ? 1.45 : 1)) : 0,
+      armorBroken: false, thermalCd: 0,
       shell: 0, maxShell: 0, phaseNum: 1, shellRegenT: 0, doubleSlam: false, dmgNumAcc: 0, dmgNumT: 0,
+      slamCd: 3.5 + Math.random() * 2, meltT: 0, meltMax: 1.85, glowSrc: null,
+      leechState: 'idle', leechT: 0, tentLen: 0, tentMesh: null, clawMesh: null, biteCd: 0,
     };
     e.hp = e.maxHp;
     e.damage = (amount, info) => this.damageEnemy(e, amount, info);
     e.addFreeze = (amt) => this.addFreeze(e, amt);
+    if (def.detonator) {
+      e.glowSrc = {
+        x, y: y + 2.6, z,
+        color: new THREE.Color(def.golden ? 0xffe066 : 0xff7a1a),
+        intensity: def.golden ? 52 : 46,
+        dist: 18,
+        on: true,
+        flicker: true,
+        priority: -65,
+        haloSize: 3.8,
+        haloAlpha: 0.28,
+      };
+      G.fx.sources.push(e.glowSrc);
+    } else if (def.ceiling) {
+      e.state = 'chase';
+      e.glowSrc = {
+        x, y: y - 0.7, z,
+        color: new THREE.Color(0xff2e44),
+        intensity: 14,
+        dist: 9,
+        on: true,
+        flicker: true,
+        priority: -30,
+        haloSize: 1.5,
+        haloAlpha: 0.2,
+      };
+      G.fx.sources.push(e.glowSrc);
+      e.tentMesh = new THREE.Mesh(this._tentGeo, this._tentMat);
+      e.clawMesh = new THREE.Mesh(this._clawGeo, this._clawMat);
+      e.tentMesh.visible = false;
+      e.clawMesh.visible = false;
+      G.scene.add(e.tentMesh, e.clawMesh);
+    }
     if (def.boss) {
       this.boss = e;
       e.state = 'chase';
@@ -199,8 +270,8 @@ export class EnemySystem {
   raycast(ox, oy, oz, dx, dy, dz, maxT) {
     let best = null, bt = maxT;
     for (const e of this.list) {
-      if (e.dead || e.state === 'burrow') continue;
-      const cy = e.pos.y + (e.def.flying ? 0 : e.height * 0.5);
+      if (e.dead || e.state === 'burrow' || e.state === 'meltdown') continue;
+      const cy = this.centerY(e);
       const br = e.radius + e.height * 0.65 + 0.55;
       if (raySphere(ox, oy, oz, dx, dy, dz, e.pos.x, cy, e.pos.z, br) < 0) continue;
       const cs = Math.cos(e.yaw), sn = Math.sin(e.yaw);
@@ -235,8 +306,8 @@ export class EnemySystem {
 
   hitTest(x, y, z, r) {
     for (const e of this.list) {
-      if (e.dead || e.state === 'burrow') continue;
-      const cy = e.pos.y + (e.def.flying ? 0 : e.height * 0.5);
+      if (e.dead || e.state === 'burrow' || e.state === 'meltdown') continue;
+      const cy = this.centerY(e);
       const rr = e.radius + r + 0.35;
       if ((e.pos.x - x) ** 2 + (cy - y) ** 2 + (e.pos.z - z) ** 2 < rr * rr) return e;
     }
@@ -245,8 +316,8 @@ export class EnemySystem {
 
   forEachInRadius(x, y, z, r, fn) {
     for (const e of this.list) {
-      if (e.dead || e.state === 'burrow') continue;
-      const cy = e.pos.y + (e.def.flying ? 0 : e.height * 0.5);
+      if (e.dead || e.state === 'burrow' || e.state === 'meltdown') continue;
+      const cy = this.centerY(e);
       const d = Math.hypot(e.pos.x - x, cy - y, e.pos.z - z) - e.radius;
       if (d < r) fn(e, Math.max(0, d));
     }
@@ -255,8 +326,8 @@ export class EnemySystem {
   nearestWithLos(x, y, z, range, world) {
     const cand = [];
     for (const e of this.list) {
-      if (e.dead || e.state === 'burrow') continue;
-      const cy = e.pos.y + (e.def.flying ? 0 : e.height * 0.5);
+      if (e.dead || e.state === 'burrow' || e.state === 'meltdown') continue;
+      const cy = this.centerY(e);
       const d = Math.hypot(e.pos.x - x, cy - y, e.pos.z - z);
       if (d < range) cand.push({ e, d, cy });
     }
@@ -270,7 +341,7 @@ export class EnemySystem {
 
   // ---------- 伤害 ----------
   damageEnemy(e, amount, info = {}) {
-    if (e.dead) return null;
+    if (e.dead || e.state === 'meltdown') return null;
     const G = this.G;
     this.markSeen(e.type);
 
@@ -285,7 +356,64 @@ export class EnemySystem {
       return { killed: false, dmg: amount };
     }
 
+    // 温度冲击：火焰命中冻结目标 或 冰矛命中燃烧目标 -> 200 无视护甲剧烈温差爆发！
+    if (info.type === 'fire' && e.frozen > 0 && e.thermalCd <= 0) {
+      return this.triggerThermalShock(e, true, info);
+    }
+    if (info.type === 'icespear' && e.burn > 0 && e.thermalCd <= 0) {
+      return this.triggerThermalShock(e, false, info);
+    }
+
+    const hx = info.x ?? e.pos.x;
+    const hy = info.y ?? e.pos.y + e.height * 0.75;
+    const hz = info.z ?? e.pos.z;
+
+    // 分层护甲系统（不可破坏正面重盾弹开子弹；轻/中/重甲承伤削减并可被彻底击碎！）
     let mul = info.armor || 1;
+    let hitCarapace = false;
+    const isDirect = info.type === 'bullet' || info.type === 'melee' || info.type === 'explosive';
+    if (e.armorType && !e.armorBroken && !info.weak && e.frozen <= 0 && info.type !== 'thermal' && isDirect) {
+      if (e.armorType === 'unbreakable') {
+        // 铁甲压迫虫正面盾甲：子弹与普通挥击完全弹开！
+        let frontal = (info.armor !== undefined && info.armor < 0.7);
+        if (!frontal && info.dx !== undefined) {
+          const fx = Math.sin(e.yaw), fz = Math.cos(e.yaw);
+          const dot = info.dx * fx + info.dz * fz;
+          frontal = dot < 0.22; // 子弹从正面或侧面打来
+        }
+        if (frontal && info.type === 'bullet') {
+          G.fx.burst(hx, hy, hz, 7, 0xffe9a8, { speed: 6.5, life: 0.24, size: 0.13, grav: 8, sharp: true });
+          G.audio.play('ricochet', { pos: e.pos, vol: 0.65, pitch: 0.9 + Math.random() * 0.25 });
+          if (G.hud && G.hud.dmgNum) G.hud.dmgNum(hx, hy + 0.25, hz, '弹开', 'ricochet');
+          e.flash = 0.04;
+          return { killed: false, dmg: 0, deflected: true };
+        }
+      } else if (e.armorHp > 0) {
+        hitCarapace = true;
+        const abMul = info.armorBreak || (info.type === 'explosive' ? 2.6 : info.type === 'melee' ? 2.0 : 1.0);
+        if (info.type !== 'explosive') {
+          mul = Math.min(mul, e.def.armorMul || 0.75);
+        }
+        e.armorHp -= amount * abMul;
+        if (e.armorType === 'heavy' && info.type === 'bullet' && Math.random() < 0.45) {
+          G.fx.burst(hx, hy, hz, 4, 0xffd990, { speed: 5.5, life: 0.2, size: 0.11, grav: 9, sharp: true });
+        }
+        if (e.armorHp <= 0) {
+          e.armorHp = 0;
+          e.armorBroken = true;
+          e.armorOff = 9999;
+          const isHeavy = e.armorType === 'heavy';
+          G.audio.play('armorBreak', { pos: e.pos, vol: isHeavy ? 0.95 : 0.62, pitch: isHeavy ? 0.85 : 1.22 });
+          G.fx.debris(hx, hy, hz, isHeavy ? 10 : 5, isHeavy ? 0xcbb894 : 0x5c4654, isHeavy ? 6.2 : 4.4, isHeavy ? 1.15 : 0.82);
+          G.fx.burst(hx, hy, hz, isHeavy ? 14 : 7, 0xffd98a, { speed: 5.5, life: 0.34, size: 0.2, grav: 7, sharp: true });
+          if ((isHeavy || e.armorType === 'medium') && G.hud && G.hud.dmgNum) {
+            G.hud.dmgNum(hx, hy + 0.45, hz, '破甲!', 'armorBreak');
+          }
+          if (isHeavy) G.fx.addShake(0.22);
+        }
+      }
+    }
+
     if (e.buffedT > 0 && e.type !== 'warden') mul *= 0.68;
     if (e.frozen > 0) mul *= info.type === 'cryo' ? 1 : info.type === 'icespear' ? 2.4 : 1.85;
     if (e.vulnT > 0) mul *= 1.35;
@@ -299,7 +427,7 @@ export class EnemySystem {
     // Boss 可击破再生重甲壳机制
     if (e.boss && e.shell > 0) {
       hitShell = true;
-      const shellDmg = amount * (info.type === 'explosive' ? 1.35 : info.weak ? 1.45 : 0.9);
+      const shellDmg = amount * (info.type === 'thermal' ? 1.6 : info.type === 'explosive' ? 1.35 : info.weak ? 1.45 : 0.9);
       e.shell -= shellDmg;
       // 少量穿透伤害保持反馈
       e.hp = Math.max(e.maxHp * 0.05, e.hp - dealt * 0.14);
@@ -335,10 +463,7 @@ export class EnemySystem {
     e.hitT = 0;
 
     // 漂浮伤害数字（对持续 DOT 做聚合适配）
-    if (dealt >= 1 && G.hud && G.hud.dmgNum) {
-      const hx = info.x ?? e.pos.x;
-      const hy = info.y ?? e.pos.y + e.height * 0.75;
-      const hz = info.z ?? e.pos.z;
+    if (dealt >= 1 && G.hud && G.hud.dmgNum && info.type !== 'thermal') {
       if (info.silent) {
         e.dmgNumAcc += dealt;
         if (e.dmgNumAcc >= 12) {
@@ -346,26 +471,57 @@ export class EnemySystem {
           e.dmgNumAcc = 0;
         }
       } else {
-        const style = hitShell ? 'armor' : info.weak ? 'weak' : e.frozen > 0 ? 'cryo' : info.type === 'explosive' ? 'fire' : 'norm';
+        const style = hitShell || (hitCarapace && e.armorType === 'heavy' && !e.armorBroken)
+          ? 'armor'
+          : info.weak ? 'weak' : e.frozen > 0 ? 'cryo' : info.type === 'explosive' ? 'fire' : 'norm';
         G.hud.dmgNum(hx, hy, hz, Math.round(dealt), style);
       }
     }
 
-    if (info.knock && info.dx !== undefined) {
-      const k = info.knock / (e.boss ? 12 : e.def.cost > 5 ? 4 : e.def.cost > 1.5 ? 1.6 : 1);
+    if (info.knock && info.dx !== undefined && !e.def.ceiling) {
+      const k = info.knock / (e.boss || e.def.detonator ? 12 : e.def.cost > 5 ? 4 : e.def.cost > 1.5 ? 1.6 : 1);
       e.vel.x += info.dx * k;
       e.vel.z += info.dz * k;
       if (e.def.flying) e.vel.y += info.dy * k;
     }
     if (!info.silent) {
       if (info.weak) G.audio.play('weak', { vol: 0.62 });
-      else G.audio.play('hit', { vol: 0.36, pitch: hitShell ? 0.68 : 1 });
+      else G.audio.play('hit', { vol: 0.36, pitch: hitShell || (hitCarapace && e.armorType === 'heavy') ? 0.68 : 1 });
     }
     if (e.hp <= 0) {
       this.kill(e, info);
       return { killed: true, dmg: dealt };
     }
     return { killed: false, dmg: dealt };
+  }
+
+  // ---------- 温度冲击（冰火冷热骤变：200 破甲剧爆！） ----------
+  triggerThermalShock(e, fromFire, info = {}) {
+    const G = this.G;
+    e.thermalCd = 0.32;
+    e.burn = 0;
+    e.burnDps = 0;
+    e.frozen = 0;
+    e.freeze = 0;
+    const burstDmg = e.boss ? 180 : 200;
+    const cx = e.pos.x, cy = e.pos.y + e.height * 0.55, cz = e.pos.z;
+
+    G.audio.play('thermalShock', { pos: e.pos, vol: 1, ref: 15 });
+    G.fx.ring(cx, e.pos.y + 0.3, cz, 0x7ef4ff, 0.4, 4.6, 0.36);
+    G.fx.ring(cx, e.pos.y + 0.35, cz, 0xff8c2e, 0.3, 3.8, 0.3);
+    G.fx.burst(cx, cy, cz, 20, 0xc8f4ff, { speed: 7.5, life: 0.5, size: 0.28, grav: 7, sharp: true });
+    G.fx.burst(cx, cy, cz, 18, 0xffa63a, { speed: 6.5, life: 0.45, size: 0.34, grav: 2, drag: 2.2 });
+    G.fx.debris(cx, cy, cz, 8, 0x9ef4ff, 6.2, 0.85, true);
+    G.fx.flash(cx, cy, cz, fromFire ? 0xffb858 : 0x8ef4ff, 95, 11, 0.18);
+    if (Math.hypot(G.player.pos.x - cx, G.player.pos.z - cz) < 14) G.fx.addShake(0.32);
+
+    if (G.hud && G.hud.dmgNum) {
+      G.hud.dmgNum(cx, e.pos.y + e.height + 0.4, cz, `温度冲击 ${burstDmg}`, 'thermal');
+    }
+
+    const res = this.damageEnemy(e, burstDmg, { ...info, type: 'thermal', weak: false, armor: 1, silent: true });
+    if (G.hud) G.hud.hitMarker(true, !!(res && res.killed));
+    return { ...(res || { killed: false, dmg: burstDmg }), thermal: true };
   }
 
   _enterBossPhase(e, phase) {
@@ -393,15 +549,35 @@ export class EnemySystem {
   kill(e, info = {}) {
     if (e.dead) return;
     const G = this.G;
+
+    // 熔岩/黄金巨爆虫死亡进入 1.85s 临界熔毁倒计时（冻结击杀直接哑火碎裂！）
+    if (e.def.detonator && info.type !== 'test' && e.frozen <= 0 && e.state !== 'meltdown') {
+      e.hp = 1;
+      e.state = 'meltdown';
+      e.meltT = e.meltMax;
+      e.vel.set(0, 0, 0);
+      G.audio.play('detoCharge', { pos: e.pos, vol: 1, ref: 24 });
+      G.fx.ring(e.pos.x, e.pos.y + 0.5, e.pos.z, e.def.golden ? 0xffe066 : 0xff7a1a, 1.0, 9.0, 0.7);
+      G.hud.toast(e.def.golden ? '黄金巨爆虫临界熔毁！立刻后撤准备淘金！' : '警告！熔岩巨爆虫即将引爆！迅速拉开 9 米！');
+      return;
+    }
+
     e.dead = true;
-    const cy = e.pos.y + (e.def.flying ? 0 : e.height * 0.5);
+    if (G.player && G.player.grabbedBy === e) {
+      G.player.grabbedBy = null;
+      G.player.leechDropGrace = 2.0;
+      G.hud.toast('已挣脱洞顶捕食触手！');
+    }
+    this._cleanupEnemyExtras(e);
+    const cy = this.centerY(e);
     const big = e.scale;
     G.fx.burst(e.pos.x, cy, e.pos.z, Math.round(10 + 8 * big), e.ichor, { speed: 4.2 + big, life: 0.55, size: 0.28 + 0.1 * big, grav: 9, drag: 1 });
     G.fx.burst(e.pos.x, cy, e.pos.z, Math.round(4 + 3 * big), 0xfff0c0, { speed: 3.5, life: 0.24, size: 0.18, sharp: true });
     G.fx.debris(e.pos.x, cy, e.pos.z, Math.round(3 + 3 * big), e.type === 'praetorian' || e.type === 'dreadnought' ? 0xcbb894 : 0x52394a, 4.2 + big, 0.78 + big * 0.45);
     if (e.frozen > 0) {
-      G.fx.burst(e.pos.x, cy, e.pos.z, 18, 0xbfe8ff, { speed: 6.5, life: 0.55, size: 0.26, grav: 10, sharp: true });
-      G.audio.play('freeze', { pos: e.pos, vol: 0.7, pitch: 1.3 });
+      G.fx.burst(e.pos.x, cy, e.pos.z, 22, 0xbfe8ff, { speed: 7.2, life: 0.58, size: 0.28, grav: 10, sharp: true });
+      G.fx.debris(e.pos.x, cy, e.pos.z, Math.round(6 + 4 * big), 0x8ef0ff, 5.8 + big, 0.95);
+      G.audio.play('freeze', { pos: e.pos, vol: 0.78, pitch: 1.35 });
     }
     G.audio.play(e.boss ? 'roar' : 'bugDie', { pos: e.pos, vol: 0.78, pitch: e.type === 'swarmer' ? 1.7 : e.type === 'praetorian' ? 0.6 : 1 });
     G.stats.kills++;
@@ -432,6 +608,59 @@ export class EnemySystem {
       }
       G.mission.onBossKilled(e);
     }
+    if (e.def.detonator && e.frozen > 0) {
+      // 冻结击杀使巨爆虫哑火：无弹坑，仅强劲冰霜冲击波震飞周围异虫！
+      G.fx.ring(e.pos.x, e.pos.y + 0.5, e.pos.z, 0x8ef4ff, 1.0, 9.5, 0.55);
+      G.hud.toast(`${e.name}被冻结哑火！避免了剧烈爆破`);
+    }
+    G.mission.onKill(e);
+  }
+
+  detonatorBoom(e) {
+    const G = this.G;
+    const gold = !!e.def.golden;
+    const cx = e.pos.x, cy = e.pos.y + 1.9, cz = e.pos.z;
+    e.dead = true;
+    this._cleanupEnemyExtras(e);
+    G.stats.kills++;
+
+    // 惊天动地的 6.5m 球形弹坑（黄金巨爆虫直接将整座球形岩壁涂装为 24K 纯金！）
+    const digR = gold ? 6.2 : 6.8;
+    G.weapons.explode(cx, cy, cz, 8.8, 185, {
+      digR,
+      power: 4,
+      selfMul: 0.45,
+      color: gold ? 0xffe066 : 0xff7a1a,
+      scorchMat: gold ? MAT.GOLD : MAT.SCORCH,
+      scorchThick: gold ? 1.85 : 1.5,
+    });
+    G.fx.ring(cx, e.pos.y + 0.35, cz, gold ? 0xffe066 : 0xff5a1a, 1.2, 13.5, 0.72);
+    G.fx.burst(cx, cy, cz, 42, gold ? 0xffe878 : 0xff9a28, { speed: 13, life: 0.85, size: 0.75, grav: 4, drag: 2 });
+    G.fx.addShake(1.45);
+    G.audio.play('roar', { pos: e.pos, vol: 1, ref: 24, pitch: 0.55 });
+
+    if (gold) {
+      // 黄金巨爆虫额外喷洒 14 块弹跳 24K 纯金块！
+      for (let i = 0; i < 14; i++) {
+        const a = (i / 14) * Math.PI * 2 + Math.random() * 0.3;
+        const sp = 4.2 + Math.random() * 4.5;
+        G.mission.spawnNugget(cx, cy, cz, 'gold', 8, 0xf7c948, Math.cos(a) * sp, 4.5 + Math.random() * 3.8, Math.sin(a) * sp);
+      }
+      G.hud.banner('24K 纯金矿坑已生成！', '整座球形弹坑岩壁已化为可开采纯金！');
+    } else {
+      // 熔岩巨爆虫额外向四周抛射 6 颗二次落地爆燃火球！
+      for (let i = 0; i < 6; i++) {
+        const a = (i / 6) * Math.PI * 2 + Math.random() * 0.35;
+        const vel = new THREE.Vector3(Math.cos(a) * (7.5 + Math.random() * 3.5), 6.2 + Math.random() * 2.5, Math.sin(a) * (7.5 + Math.random() * 3.5));
+        G.weapons.spawnProjectile('fire', new THREE.Vector3(cx, cy, cz), vel, {
+          owner: 'enemy', gravity: 16, life: 3.5, radius: 0.28,
+          trail: { color: 0xff8a24, size: 0.24, life: 0.25 },
+          onHit: (pr, h) => {
+            G.weapons.explode(h.x, h.y, h.z, 3.4, 58, { digR: 1.4, power: 3, selfMul: 0.38, color: 0xff7a1a });
+          },
+        });
+      }
+    }
     G.mission.onKill(e);
   }
 
@@ -442,14 +671,24 @@ export class EnemySystem {
   }
 
   addFreeze(e, amt) {
+    if (e.dead) return;
+    // 急冻射流命中正在燃烧的异虫 -> 迅速触发温度冲击！
+    if (e.burn > 0 && e.thermalCd <= 0) {
+      e.freeze += amt * 2.4;
+      if (e.freeze >= 0.22) {
+        this.triggerThermalShock(e, false);
+        return;
+      }
+    }
     if (e.frozen > 0) return;
-    const k = e.boss ? 0.055 : e.type === 'praetorian' ? 0.32 : e.type === 'warden' ? 0.55 : 1;
+    const k = e.boss ? 0.055 : e.type === 'praetorian' || e.type === 'oppressor' ? 0.32 : e.type === 'warden' ? 0.55 : 1;
     e.freeze += amt * k;
     if (e.freeze >= 1) {
       e.freeze = 0;
-      e.frozen = e.boss ? 1.8 : 3.6;
+      e.frozen = e.boss ? 1.8 : 3.8;
       this.G.audio.play('freeze', { pos: e.pos, vol: 0.9 });
-      this.G.fx.burst(e.pos.x, e.pos.y + e.height * 0.5, e.pos.z, 12, 0xbfe8ff, { speed: 4, life: 0.5, size: 0.25, sharp: true });
+      this.G.fx.burst(e.pos.x, e.pos.y + e.height * 0.5, e.pos.z, 16, 0xbfe8ff, { speed: 4.5, life: 0.52, size: 0.28, sharp: true });
+      this.G.fx.ring(e.pos.x, e.pos.y + 0.2, e.pos.z, 0x9ef4ff, 0.2, e.radius * 2.1, 0.32);
     }
   }
 
@@ -502,7 +741,7 @@ export class EnemySystem {
       if (f.life <= 0) this.patches.splice(i, 1);
     }
 
-    // 玩家粘性火海（钻机手 CRSPR 留下的地面火焰）
+    // 玩家粘性火海（钻机手炙岩喷火器留下的地面火焰）
     for (let i = this.playerPatches.length - 1; i >= 0; i--) {
       const f = this.playerPatches[i];
       f.life -= dt;
@@ -537,6 +776,7 @@ export class EnemySystem {
       }
       alive++;
       if (e.flash > 0) e.flash -= dt;
+      if (e.thermalCd > 0) e.thermalCd -= dt;
       e.hitT += dt;
       if (e.buffedT > 0) {
         e.buffedT -= dt;
@@ -545,12 +785,16 @@ export class EnemySystem {
       if (e.burn > 0) {
         e.burn -= dt;
         const res = this.damageEnemy(e, e.burnDps * dt, { type: 'fire', silent: true });
-        if (Math.random() < dt * 13) G.fx.p(e.pos.x + (Math.random() - 0.5) * e.radius, e.pos.y + Math.random() * e.height, e.pos.z + (Math.random() - 0.5) * e.radius, 0, 1.5, 0, 0.35, 0.3, 0.06, 0xff8a2a, 0.85, -1, 1);
+        if (Math.random() < dt * 14) G.fx.p(e.pos.x + (Math.random() - 0.5) * e.radius, e.pos.y + Math.random() * e.height, e.pos.z + (Math.random() - 0.5) * e.radius, 0, 1.7, 0, 0.36, 0.3, 0.06, Math.random() < 0.35 ? 0xffe070 : 0xff7a22, 0.88, -1, 1);
+        if (Math.random() < dt * 5) G.fx.p(e.pos.x + (Math.random() - 0.5) * e.radius, e.pos.y + e.height * 0.7, e.pos.z + (Math.random() - 0.5) * e.radius, 0, 1.2, 0, 0.55, 0.26, 0.62, 0x221b18, 0.38, -0.5, 1.5, false);
         if (res && res.killed) continue;
       }
       if (e.frozen > 0) {
         e.frozen -= dt;
         e.vel.multiplyScalar(0.8);
+        if (Math.random() < dt * 11) {
+          G.fx.p(e.pos.x + (Math.random() - 0.5) * e.radius * 1.4, e.pos.y + Math.random() * e.height, e.pos.z + (Math.random() - 0.5) * e.radius * 1.4, (Math.random() - 0.5) * 0.4, 0.35, (Math.random() - 0.5) * 0.4, 0.45, 0.22, 0.05, 0xc8f4ff, 0.72, 0.5, 1, true, true);
+        }
         if (e.frozen <= 0) e.freeze = 0;
         continue;
       }
@@ -559,7 +803,26 @@ export class EnemySystem {
       if (e.armorOff > 0) e.armorOff -= dt;
       e.cd -= dt;
 
+      if (e.state === 'meltdown') {
+        e.meltT -= dt;
+        const frac = 1 - clamp(e.meltT / e.meltMax, 0, 1);
+        if (e.glowSrc) {
+          e.glowSrc.intensity = 65 + frac * 140;
+          e.glowSrc.x = e.pos.x; e.glowSrc.y = e.pos.y + 2.4; e.glowSrc.z = e.pos.z;
+        }
+        if (Math.random() < dt * (24 + frac * 45)) {
+          const a = Math.random() * 6.28;
+          G.fx.p(e.pos.x + Math.cos(a) * 1.4, e.pos.y + 1.2 + Math.random() * 2.0, e.pos.z + Math.sin(a) * 1.4, Math.cos(a) * 4, 2.5 + Math.random() * 3, Math.sin(a) * 4, 0.36, 0.32, 0.05, e.def.golden ? 0xffe878 : 0xff9a28, 0.95, 1, 1.5, true, true);
+        }
+        if (Math.hypot(p.pos.x - e.pos.x, p.pos.z - e.pos.z) < 16) G.fx.addShake(0.12 + frac * 0.28);
+        if (e.meltT <= 0) this.detonatorBoom(e);
+        continue;
+      }
+
       if (e.boss) this.updateBoss(e, dt);
+      else if (e.def.ceiling) this.updateLeech(e, dt);
+      else if (e.def.detonator) this.updateDetonator(e, dt, lure);
+      else if (e.def.oppressor) this.updateOppressor(e, dt, lure);
       else if (e.def.flying) this.updateFlyer(e, dt, lure);
       else this.updateGround(e, dt, lure);
     }
@@ -569,10 +832,10 @@ export class EnemySystem {
     const L = this.list;
     for (let i = 0; i < L.length; i++) {
       const a = L[i];
-      if (a.dead || a.state === 'burrow' || a.def.flying) continue;
+      if (a.dead || a.state === 'burrow' || a.state === 'meltdown' || a.def.flying || a.def.ceiling) continue;
       for (let j = i + 1; j < L.length; j++) {
         const b = L[j];
-        if (b.dead || b.state === 'burrow' || b.def.flying) continue;
+        if (b.dead || b.state === 'burrow' || b.state === 'meltdown' || b.def.flying || b.def.ceiling) continue;
         const dx = b.pos.x - a.pos.x, dz = b.pos.z - a.pos.z;
         const rr = a.radius + b.radius;
         const d2 = dx * dx + dz * dz;
@@ -1187,6 +1450,249 @@ export class EnemySystem {
     e.phase += Math.hypot(e.vel.x, e.vel.z) * dt * 1.1;
   }
 
+  // ---------- 洞顶捕食触手（黑暗穹顶伏击 + 嘶鸣预警 + 伸缩抓捕） ----------
+  updateLeech(e, dt) {
+    const G = this.G;
+    const p = G.player;
+    const w = G.world;
+    e.phase += dt * 3.0;
+    if (e.glowSrc) {
+      e.glowSrc.x = e.pos.x; e.glowSrc.y = e.pos.y - 0.7; e.glowSrc.z = e.pos.z;
+    }
+
+    const dx = p.pos.x - e.pos.x, dz = p.pos.z - e.pos.z;
+    const horiz = Math.hypot(dx, dz);
+    const drop = e.pos.y - (p.pos.y + 1.35);
+    const canSee = !p.dead && !p.downed && !G.mission.inPod && !G.mission.invuln && drop > 1.8 && drop < 15.5 && horiz < 5.0 && (!p.grabbedBy || p.grabbedBy === e);
+
+    if (e.leechState === 'idle') {
+      e.tentLen = damp(e.tentLen, 0, 8, dt);
+      if (e.glowSrc) e.glowSrc.intensity = 12 + Math.sin(e.phase * 2) * 3;
+      if (canSee && horiz < 4.5 && w.los(e.pos.x, e.pos.y - 0.8, e.pos.z, p.pos.x, p.pos.y + 1.2, p.pos.z)) {
+        e.leechState = 'telegraph';
+        e.leechT = 0.88;
+        this.markSeen('leech');
+        G.audio.play('leechHiss', { pos: e.pos, vol: 1, ref: 20 });
+        G.hud.toast('小心洞顶！捕食触手正在垂下！');
+      }
+    } else if (e.leechState === 'telegraph') {
+      e.leechT -= dt;
+      const prog = clamp(1 - e.leechT / 0.88, 0, 1);
+      e.tentLen = Math.max(0.5, drop * prog);
+      if (e.glowSrc) e.glowSrc.intensity = 46;
+      if (!canSee || horiz > 5.8 || p.dead || p.downed) {
+        e.leechState = 'idle';
+      } else if (e.leechT <= 0) {
+        e.leechState = 'grab';
+        e.biteCd = 0.45;
+        p.grabbedBy = e;
+        p.grapple = null;
+        p.zip = null;
+        p.vel.set(0, 0, 0);
+        G.mission.dropCarry();
+        G.mission.radio('leechGrab');
+        G.hud.banner('被洞顶捕食触手抓住了！', '队友与岩蜂 X-17 正在紧急火力营救！');
+      }
+    } else if (e.leechState === 'grab') {
+      if (p.dead || p.downed || p.grabbedBy !== e) {
+        if (p.grabbedBy === e) p.grabbedBy = null;
+        e.leechState = 'idle';
+      } else {
+        // 将玩家缓缓拉向穹顶口囊并持续吸血
+        const targetY = Math.max(p.pos.y, e.pos.y - 2.65);
+        p.pos.x = damp(p.pos.x, e.pos.x, 6, dt);
+        p.pos.z = damp(p.pos.z, e.pos.z, 6, dt);
+        p.pos.y = damp(p.pos.y, targetY, 2.2, dt);
+        e.tentLen = Math.max(0.6, e.pos.y - (p.pos.y + 1.1));
+        if (e.glowSrc) e.glowSrc.intensity = 58;
+        e.biteCd -= dt;
+        if (e.biteCd <= 0) {
+          e.biteCd = 0.52;
+          p.damage(e.def.dmg * 0.45 * e.dmgMul, e.pos, 'melee');
+          G.fx.burst(p.pos.x, p.pos.y + 1.35, p.pos.z, 6, 0xff3b52, { speed: 3, life: 0.3, size: 0.16, grav: 4 });
+        }
+      }
+    }
+
+    // 渲染垂挂伸缩猩红触手 + 发光利爪
+    if (e.tentMesh && e.clawMesh) {
+      const show = e.tentLen > 0.25;
+      e.tentMesh.visible = show;
+      e.clawMesh.visible = show;
+      if (show) {
+        const tx = e.leechState === 'idle' ? e.pos.x : damp(e.clawMesh.position.x || e.pos.x, p.pos.x, 12, dt);
+        const tz = e.leechState === 'idle' ? e.pos.z : damp(e.clawMesh.position.z || e.pos.z, p.pos.z, 12, dt);
+        const topY = e.pos.y - 0.65;
+        const botY = topY - e.tentLen;
+        const midX = (e.pos.x + tx) * 0.5, midY = (topY + botY) * 0.5, midZ = (e.pos.z + tz) * 0.5;
+        const vdx = tx - e.pos.x, vdy = botY - topY, vdz = tz - e.pos.z;
+        const segLen = Math.hypot(vdx, vdy, vdz) || 0.5;
+        e.tentMesh.position.set(midX, midY, midZ);
+        e.tentMesh.scale.set(1, segLen, 1);
+        _vdir.set(vdx / segLen, vdy / segLen, vdz / segLen);
+        e.tentMesh.quaternion.setFromUnitVectors(_down, _vdir);
+        e.clawMesh.position.set(tx, botY, tz);
+        e.clawMesh.rotation.y += dt * 5;
+      }
+    }
+  }
+
+  // ---------- 熔岩巨爆虫 / 24K 黄金巨爆虫（掘岩穿墙 + 炽热震地 + 死后临界熔毁！） ----------
+  updateDetonator(e, dt, lure) {
+    const G = this.G;
+    const w = G.world;
+    const p = G.player;
+    const def = e.def;
+    const gold = !!def.golden;
+    let tx = p.pos.x, ty = p.pos.y, tz = p.pos.z;
+    let lured = false;
+    if (lure && Math.hypot(lure.x - e.pos.x, lure.z - e.pos.z) < 20) {
+      tx = lure.x; ty = lure.y; tz = lure.z;
+      lured = true;
+    }
+    const dx = tx - e.pos.x, dz = tz - e.pos.z;
+    const distH = Math.hypot(dx, dz) || 1;
+    const dist = Math.hypot(dx, ty - e.pos.y, dz);
+
+    if (e.glowSrc) {
+      e.glowSrc.x = e.pos.x; e.glowSrc.y = e.pos.y + 2.65; e.glowSrc.z = e.pos.z;
+      e.glowSrc.intensity = (gold ? 54 : 46) + Math.sin(e.phase * 3) * 10;
+    }
+    if (Math.random() < dt * 16) {
+      G.fx.p(e.pos.x + (Math.random() - 0.5) * 2.2, e.pos.y + 1.8 + Math.random() * 1.4, e.pos.z + (Math.random() - 0.5) * 2.2, (Math.random() - 0.5) * 1.2, 2.2 + Math.random() * 1.8, (Math.random() - 0.5) * 1.2, 0.5, 0.24, 0.04, gold ? 0xffe466 : 0xff7a1a, 0.9, -0.8, 1.4, true, true);
+    }
+
+    if (e.state === 'spawn') {
+      e.stateT += dt;
+      const k = clamp(e.stateT / 1.1, 0, 1);
+      e.pos.y = e.spawnY - e.height * 0.85 * (1 - k);
+      if (k >= 1) { e.pos.y = e.spawnY; e.state = 'chase'; e.stateT = 0; }
+      return;
+    }
+
+    // 炽热震地冲击波攻击
+    e.slamCd -= dt;
+    if (e.state === 'attack') {
+      e.stateT += dt;
+      if (!e.atkDone && e.stateT > 0.72) {
+        e.atkDone = true;
+        G.fx.ring(e.pos.x, e.pos.y + 0.35, e.pos.z, gold ? 0xffe066 : 0xff7a1a, 0.8, 6.8, 0.45);
+        G.fx.burst(e.pos.x, e.pos.y + 1.2, e.pos.z, 26, gold ? 0xffe466 : 0xff8a24, { speed: 9, life: 0.5, size: 0.42, grav: 5 });
+        G.audio.play('slam', { pos: e.pos, vol: 1, ref: 18 });
+        G.fx.addShake(clamp(0.95 - distH * 0.04, 0.12, 0.95));
+        if (!lured && !p.dead && !p.downed && dist < 6.4) {
+          this.hurtPlayer(e, def.dmg * 0.85);
+          p.vel.x += (dx / distH) * 11;
+          p.vel.z += (dz / distH) * 11;
+          p.vel.y += 5.0;
+        }
+      }
+      if (e.stateT > 1.15) { e.state = 'chase'; e.stateT = 0; }
+      this.applyMove(e, dt, 0, 0, 0);
+      return;
+    }
+
+    if (!lured && !p.dead && !p.downed && dist < def.reach + 0.8 && e.slamCd <= 0) {
+      e.state = 'attack';
+      e.stateT = 0;
+      e.atkDone = false;
+      e.slamCd = 3.6 + Math.random() * 1.4;
+      G.audio.play('screechBig', { pos: e.pos, vol: 1, ref: 18, pitch: 0.65 });
+      return;
+    }
+
+    // 掘岩穿墙直线逼近！
+    const slow = e.slowT > 0 ? e.slowMul : 1;
+    const mx = dx / distH, mz = dz / distH;
+    this.applyMove(e, dt, mx * e.speed * slow, mz * e.speed * slow, 0);
+    if (Math.hypot(e.vel.x, e.vel.z) < 0.55 && distH > 3.2) {
+      e.stuckT += dt;
+      if (e.stuckT > 0.42) {
+        e.stuckT = 0;
+        const fx = e.pos.x + mx * 2.4, fy = e.pos.y + 1.7, fz = e.pos.z + mz * 2.4;
+        if (w.sample(fx, fy, fz) > -0.1) {
+          const res = w.digSphere(fx, fy, fz, 2.75, 3);
+          w.scorchSphere(fx, fy, fz, 2.75, gold ? MAT.GOLD : MAT.SCORCH, 0.95);
+          G.mission.onDig(res, fx, fy, fz);
+          G.fx.debris(fx, fy, fz, 10, w.biome.rockB, 6.5, 1.3);
+          G.audio.play('dig', { pos: e.pos, vol: 0.95 });
+          G.fx.addShake(clamp(0.42 - distH * 0.015, 0.05, 0.42));
+        }
+      }
+    } else e.stuckT = 0;
+  }
+
+  // ---------- 铁甲压迫虫（不可破坏正面重盾 + 掘岩压迫 + 强击退震地！） ----------
+  updateOppressor(e, dt, lure) {
+    const G = this.G;
+    const w = G.world;
+    const p = G.player;
+    const def = e.def;
+    let tx = p.pos.x, ty = p.pos.y, tz = p.pos.z;
+    let lured = false;
+    if (lure && Math.hypot(lure.x - e.pos.x, lure.z - e.pos.z) < 18) {
+      tx = lure.x; ty = lure.y; tz = lure.z;
+      lured = true;
+    }
+    const dx = tx - e.pos.x, dz = tz - e.pos.z;
+    const distH = Math.hypot(dx, dz) || 1;
+    const dist = Math.hypot(dx, ty - e.pos.y, dz);
+
+    if (e.state === 'spawn') {
+      e.stateT += dt;
+      const k = clamp(e.stateT / 0.9, 0, 1);
+      e.pos.y = e.spawnY - e.height * 0.85 * (1 - k);
+      if (k >= 1) { e.pos.y = e.spawnY; e.state = 'chase'; e.stateT = 0; }
+      return;
+    }
+
+    e.slamCd -= dt;
+    if (e.state === 'attack') {
+      e.stateT += dt;
+      if (!e.atkDone && e.stateT > 0.58) {
+        e.atkDone = true;
+        G.fx.ring(e.pos.x, e.pos.y + 0.3, e.pos.z, 0x82ff4a, 0.6, 6.5, 0.42);
+        G.fx.debris(e.pos.x, e.pos.y + 0.4, e.pos.z, 14, w.biome.rockB, 7, 1.2);
+        G.audio.play('slam', { pos: e.pos, vol: 0.95, ref: 15, pitch: 0.88 });
+        G.fx.addShake(0.68);
+        if (!lured && !p.dead && !p.downed && dist < 6.2) {
+          this.hurtPlayer(e, def.dmg);
+          p.vel.x += (dx / distH) * 14.5;
+          p.vel.z += (dz / distH) * 14.5;
+          p.vel.y += 5.8;
+        }
+      }
+      if (e.stateT > 0.96) { e.state = 'chase'; e.stateT = 0; }
+      this.applyMove(e, dt, 0, 0, 0);
+      return;
+    }
+
+    if (!lured && !p.dead && !p.downed && dist < 5.0 && e.slamCd <= 0) {
+      e.state = 'attack';
+      e.stateT = 0;
+      e.atkDone = false;
+      e.slamCd = 4.4 + Math.random() * 1.4;
+      G.audio.play('screechBig', { pos: e.pos, vol: 0.92, pitch: 0.78 });
+      return;
+    }
+
+    this.steer(e, dt, 0, 0, distH, lured, tx, tz);
+    // 铁甲压迫虫拒绝绕路卡死：遇到窄岩直接掘穿推进！
+    if (Math.hypot(e.vel.x, e.vel.z) < 0.45 && distH > 3.2) {
+      e.stuckT += dt;
+      if (e.stuckT > 0.55) {
+        e.stuckT = 0;
+        const fx = e.pos.x + Math.sin(e.yaw) * 2.0, fy = e.pos.y + 1.2, fz = e.pos.z + Math.cos(e.yaw) * 2.0;
+        if (w.sample(fx, fy, fz) > -0.1) {
+          const res = w.digSphere(fx, fy, fz, 2.2, 3);
+          G.mission.onDig(res, fx, fy, fz);
+          G.fx.debris(fx, fy, fz, 7, w.biome.rockB, 5.5, 1.0);
+          G.audio.play('dig', { pos: e.pos, vol: 0.85 });
+        }
+      }
+    }
+  }
+
   // ---------- 渲染 ----------
   render() {
     const counts = {};
@@ -1201,29 +1707,42 @@ export class EnemySystem {
       let r = 1, g = 1, b = 1;
       if (e.elite) { r = 1.55; g = 0.72; b = 0.62; }
       if (e.buffedT > 0) { r *= 1.3; g *= 0.85; b *= 1.45; }
+      if (e.armorBroken) { r *= 1.12; g *= 1.03; b *= 0.92; }
       if (e.boss && e.shell <= 0) { r *= 1.35; g *= 0.9; b *= 0.72; }
-      if (e.burn > 0) { r *= 1.68; g *= 0.92; b *= 0.5; }
-      if (e.frozen > 0) { r *= 0.52; g *= 0.95; b *= 1.95; }
-      if (e.type === 'exploder') {
-        const k = 0.82 + 0.45 * Math.sin(e.phase * 3 + e.stateT * 10);
-        r *= k * 1.25; g *= k; b *= k;
+      if (e.burn > 0) {
+        const bk = 0.88 + 0.24 * Math.sin(e.phase * 4 + e.burn * 14);
+        r *= 1.75 * bk; g *= 0.78 * bk; b *= 0.36;
+      }
+      if (e.frozen > 0) { r *= 0.62; g *= 1.28; b *= 2.32; }
+      if (e.type === 'exploder' || e.def.detonator) {
+        const k = 0.85 + 0.42 * Math.sin(e.phase * 3 + e.stateT * 10);
+        r *= k * 1.22; g *= k; b *= k * 0.92;
+      }
+      let extraScale = 1;
+      if (e.state === 'meltdown') {
+        const mf = 1 - clamp(e.meltT / e.meltMax, 0, 1);
+        extraScale = 1 + mf * 0.36;
+        const pulse = Math.sin(e.meltT * 28) > 0 ? 2.6 : 1.35;
+        r = (e.def.golden ? 1.5 : 1.8) * pulse;
+        g = (e.def.golden ? 1.3 : 0.85) * pulse;
+        b = 0.45 * pulse;
       }
       if (e.flash > 0) { r = g = b = 3.0; }
 
       let pitch = 0;
       if (e.state === 'attack' && !e.boss) pitch = Math.sin(clamp(e.stateT / e.atkDur, 0, 1) * Math.PI) * 0.38;
-      if (e.boss && e.state === 'attack') pitch = e.stateT < 0.88 ? -0.38 * Math.min(1, e.stateT / 0.55) : 0.26;
+      if ((e.boss || e.def.detonator || e.def.oppressor) && e.state === 'attack') pitch = e.stateT < 0.7 ? -0.36 * Math.min(1, e.stateT / 0.45) : 0.24;
       if (e.charge) pitch = -0.14;
-      const bobY = e.def.flying ? Math.sin(e.phase * 0.5) * 0.16 : Math.sin(e.phase * 2) * 0.032 * sc;
+      const bobY = e.frozen > 0 || e.def.ceiling ? 0 : e.def.flying ? Math.sin(e.phase * 0.5) * 0.16 : Math.sin(e.phase * 2) * 0.032 * sc;
       _q.setFromEuler(_e.set(pitch, e.yaw, 0, 'YXZ'));
       _p.set(e.pos.x, e.pos.y + bobY, e.pos.z);
-      _s.set(sc, sc, sc);
+      _s.set(sc * extraScale, sc * extraScale, sc * extraScale);
       _m.compose(_p, _q, _s);
       ms.body.setMatrixAt(idx, _m);
       ms.body.instanceColor.setXYZ(idx, r, g, b);
 
       const py = e.model.pivotY;
-      const ang = e.def.flying ? 0.15 + Math.sin(e.phase) * 0.62 : Math.sin(e.phase) * 0.3;
+      const ang = e.frozen > 0 ? 0 : e.def.flying ? 0.15 + Math.sin(e.phase) * 0.62 : Math.sin(e.phase) * 0.3;
       _t1.makeTranslation(0, py, 0);
       _t2.makeTranslation(0, -py, 0);
       _mA.copy(_m).multiply(_t1).multiply(_t3.makeRotationZ(ang)).multiply(_t2);
@@ -1249,6 +1768,8 @@ export class EnemySystem {
   }
 
   dispose() {
+    for (const e of this.list) this._cleanupEnemyExtras(e);
+    if (this._tentGeo) { this._tentGeo.dispose(); this._tentMat.dispose(); this._clawGeo.dispose(); this._clawMat.dispose(); }
     for (const t in this.meshes) {
       const ms = this.meshes[t];
       for (const k of ['body', 'legsA', 'legsB']) {

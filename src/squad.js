@@ -427,6 +427,18 @@ export class SquadSystem {
       }
 
       // ---------- AI 决策优先级 ----------
+      // 0. 玩家被洞顶捕食触手抓起：全队立即紧急抬头集火营救！
+      if (p.grabbedBy && !p.grabbedBy.dead) {
+        const lc = p.grabbedBy;
+        m.targetEnemy = lc;
+        m.roleText = '营救触手！';
+        const dLc = Math.hypot(lc.pos.x - m.pos.x, lc.pos.z - m.pos.z);
+        if (dLc > 11) this._moveBotToward(m, lc.pos.x, p.pos.y, lc.pos.z, 7.2, dt);
+        this._botShootNearest(m, 34, dt, lc);
+        this._applyVisual(m, dLc > 11 ? 6.5 : 0, dt);
+        continue;
+      }
+
       // 1. 救援倒地玩家或倒地队友（最高优先级！枪手先丢护盾罩！）
       let rescueTarget = null;
       if (p.downed && !p.dead) rescueTarget = { isPlayer: true, pos: p.pos, name: '你' };
@@ -698,20 +710,25 @@ export class SquadSystem {
     }
   }
 
-  _botShootNearest(m, range, dt) {
+  _botShootNearest(m, range, dt, forcedTarget = null) {
     const G = this.G;
-    m.scanT -= dt;
-    if (m.scanT <= 0) {
-      m.scanT = 0.22;
-      if (!m.targetEnemy || m.targetEnemy.dead || m.targetEnemy.pos.distanceTo(m.pos) > range + 4) {
-        m.targetEnemy = G.enemies.nearestWithLos(m.pos.x, m.pos.y + 1.1, m.pos.z, range, G.world);
+    if (forcedTarget && !forcedTarget.dead) {
+      m.targetEnemy = forcedTarget;
+    } else {
+      m.scanT -= dt;
+      if (m.scanT <= 0) {
+        m.scanT = 0.22;
+        if (!m.targetEnemy || m.targetEnemy.dead || m.targetEnemy.pos.distanceTo(m.pos) > range + 4) {
+          m.targetEnemy = G.enemies.nearestWithLos(m.pos.x, m.pos.y + 1.1, m.pos.z, range, G.world);
+        }
       }
     }
     const e = m.targetEnemy;
     if (!e || e.dead) return false;
 
+    const ty = G.enemies.centerY(e);
     const ex = e.pos.x - m.pos.x;
-    const ey = e.pos.y + (e.def.flying ? 0 : e.height * 0.5) - (m.pos.y + 1.0);
+    const ey = ty - (m.pos.y + 1.0);
     const ez = e.pos.z - m.pos.z;
     const dist = Math.hypot(ex, ey, ez);
     if (dist > range + 2) return false;
@@ -719,40 +736,42 @@ export class SquadSystem {
     // 面向敌人（模型朝向 -Z，因此 yaw = atan2(-ex, -ez)）
     const wantYaw = Math.atan2(-ex, -ez);
     m.yaw += angleDiff(m.yaw, wantYaw) * clamp(dt * 11, 0, 1);
-    m.roleText = `交火 · ${e.name}`;
+    const rescue = !!(forcedTarget && forcedTarget === G.player.grabbedBy);
+    m.roleText = rescue ? '营救触手！' : `交火 · ${e.name}`;
 
     if (m.fireCd <= 0) {
       const mx = m.pos.x - Math.sin(m.yaw) * 0.65;
       const my = m.pos.y + 0.92;
       const mz = m.pos.z - Math.cos(m.yaw) * 0.65;
+      const rMul = rescue ? 1.8 : 1;
 
-      if (m.clsId === 'driller' && dist < 11) {
+      if (m.clsId === 'driller' && dist < 11 && !rescue) {
         m.fireCd = 0.16;
         const dx = ex / dist, dy = ey / dist, dz = ez / dist;
         G.fx.cone(mx, my, mz, dx, dy, dz, 7, 0xff7e24, { speed: 12, spread: 0.24, life: 0.34, size: 0.28, grow: 2.2, grav: -1.4, drag: 1.6, additive: true });
         G.fx.cone(mx, my, mz, dx, dy, dz, 3, 0xfff0a0, { speed: 13, spread: 0.14, life: 0.22, size: 0.16, grow: 1.4, grav: -1.2, drag: 1.4, additive: true });
         G.fx.flash(mx, my, mz, 0xff8a2a, 3.2, 8, 0.12);
         G.audio.play('flameTick', { pos: m.pos, vol: 0.26 });
-        e.damage(7.5, { type: 'fire', x: e.pos.x, y: e.pos.y + 0.6, z: e.pos.z });
+        e.damage(7.5, { type: 'fire', x: e.pos.x, y: ty, z: e.pos.z });
         e.burn = Math.max(e.burn, 2.2);
         e.burnDps = Math.max(e.burnDps, 12);
       } else if (m.clsId === 'gunner') {
         m.fireCd = 0.13;
-        G.fx.tracer(mx, my, mz, e.pos.x, e.pos.y + e.height * 0.5, e.pos.z, 0xffe066, 0.036, 0.07);
-        e.damage(9.5, { type: 'bullet', x: e.pos.x, y: e.pos.y + 0.5, z: e.pos.z });
+        G.fx.tracer(mx, my, mz, e.pos.x, ty, e.pos.z, 0xffe066, 0.036, 0.07);
+        e.damage(9.5 * rMul, { type: 'bullet', weak: rescue, x: e.pos.x, y: ty, z: e.pos.z });
         G.audio.play('minigun', { pos: m.pos, vol: 0.22, pitch: 1.08 });
       } else if (m.clsId === 'engineer') {
         m.fireCd = 0.55;
-        G.fx.tracer(mx, my, mz, e.pos.x, e.pos.y + e.height * 0.5, e.pos.z, 0xffaa55, 0.045, 0.09);
-        e.damage(22, { type: 'bullet', x: e.pos.x, y: e.pos.y + 0.5, z: e.pos.z });
+        G.fx.tracer(mx, my, mz, e.pos.x, ty, e.pos.z, 0xffaa55, 0.045, 0.09);
+        e.damage(22 * rMul, { type: 'bullet', weak: rescue, x: e.pos.x, y: ty, z: e.pos.z });
         G.audio.play('shotgun', { pos: m.pos, vol: 0.25, pitch: 1.1 });
       } else {
         m.fireCd = 0.26;
-        G.fx.tracer(mx, my, mz, e.pos.x, e.pos.y + e.height * 0.5, e.pos.z, 0x8ef2ff, 0.032, 0.08);
-        e.damage(15, { type: 'bullet', x: e.pos.x, y: e.pos.y + 0.5, z: e.pos.z });
+        G.fx.tracer(mx, my, mz, e.pos.x, ty, e.pos.z, 0x8ef2ff, 0.032, 0.08);
+        e.damage(15 * rMul, { type: 'bullet', weak: rescue, x: e.pos.x, y: ty, z: e.pos.z });
         G.audio.play('rifle', { pos: m.pos, vol: 0.22, pitch: 1.05 });
       }
-      G.fx.burst(e.pos.x, e.pos.y + e.height * 0.5, e.pos.z, 3, e.ichor, { speed: 3, life: 0.26, size: 0.16, grav: 6 });
+      G.fx.burst(e.pos.x, ty, e.pos.z, 3, e.ichor, { speed: 3, life: 0.26, size: 0.16, grav: 6 });
     }
     return true;
   }

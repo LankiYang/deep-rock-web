@@ -523,11 +523,16 @@ export class UI {
     const seen = this.G.save.seen;
     const ids = Object.keys(ENEMIES);
     const knownCount = ids.filter((id) => seen[id]).length;
-    const eColors = { swarmer: '#d87a52', grunt: '#c28088', slasher: '#e8524a', exploder: '#ffaa38', spitter: '#99e048', webspitter: '#c870ff', warden: '#ff6ad5', praetorian: '#a8f244', mactera: '#7ab8ff', dreadnought: '#ff7038' };
+    const eColors = {
+      swarmer: '#d87a52', grunt: '#c28088', slasher: '#e8524a', exploder: '#ffaa38',
+      spitter: '#99e048', webspitter: '#c870ff', warden: '#ff6ad5', praetorian: '#a8f244',
+      mactera: '#7ab8ff', dreadnought: '#ff7038', oppressor: '#82ff4a',
+      detonator: '#ff7a1a', gold_detonator: '#ffe066', leech: '#ff3b52',
+    };
     const enemies = ids.map((id) => {
       const e = ENEMIES[id];
       const known = !!seen[id];
-      const role = e.boss ? 'BOSS' : e.support ? '辅助' : e.flying ? '飞行' : e.ranged ? '远程' : e.cost >= 10 ? '重甲' : e.cost <= 0.5 ? '小型' : '中型';
+      const role = e.boss ? 'BOSS' : e.detonator ? (e.golden ? '稀有巨爆' : '高危巨爆') : e.ceiling ? '穹顶伏击' : e.oppressor ? '超重盾甲' : e.support ? '辅助' : e.flying ? '飞行' : e.ranged ? '远程' : e.cost >= 10 ? '重甲' : e.cost <= 0.5 ? '小型' : '中型';
       return `<div class="card cx cx-en ${known ? '' : 'unknown'}" style="--ec:${known ? eColors[id] : '#98a0a8'}">
         <div class="cx-shot">${this.enemyImg(id, known)}<span class="cx-role">${role}</span></div>
         <div class="cx-body">

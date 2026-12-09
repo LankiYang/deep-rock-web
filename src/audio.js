@@ -584,4 +584,44 @@ const SOUNDS = {
   vent(a, o, t, p) {
     a._noise(o, t, 0.28, { type: 'highpass', f0: 2600, f1: 900, peak: 0.24 });
   },
+  oreShatter(a, o, t, p) {
+    a._noise(o, t, 0.26, { type: 'bandpass', f0: 2200, f1: 680, q: 1.2, peak: 0.42 });
+    [1320, 1680, 2140, 2640, 3120].forEach((f, i) => {
+      a._tone(o, t + i * 0.032, 0.22, { type: 'triangle', f0: f * p, f1: f * p * 0.92, peak: 0.14 - i * 0.015 });
+    });
+  },
+  flareBounce(a, o, t, p) {
+    a._tone(o, t, 0.07, { type: 'triangle', f0: 1950 * p, f1: 1420 * p, peak: 0.13 });
+    a._noise(o, t, 0.045, { type: 'highpass', f0: 3400, peak: 0.08 });
+  },
+  swarmRumble(a, o, t, p) {
+    a._tone(o, t, 1.65, { type: 'sawtooth', f0: 52 * p, f1: 36 * p, a: 0.22, peak: 0.36, curve: 'lin' });
+    a._noise(o, t, 1.5, { type: 'lowpass', f0: 260, f1: 480, peak: 0.34 });
+    [0.25, 0.58, 0.92, 1.22].forEach((dt, i) => {
+      a._tone(o, t + dt, 0.24, { type: 'sawtooth', f0: 240 + i * 38, f1: 150 + i * 25, peak: 0.08 });
+    });
+  },
+  thermalShock(a, o, t, p) {
+    // 冰火「温度冲击」：超高压蒸汽爆裂 + 冰晶崩碎高频脆响 + 重低音冲击波
+    a._tone(o, t, 0.38, { type: 'sawtooth', f0: 280 * p, f1: 42, peak: 0.65 });
+    a._noise(o, t, 0.48, { type: 'bandpass', f0: 3200, f1: 420, q: 0.85, peak: 0.72 });
+    [2200, 2950, 3680].forEach((f, i) => {
+      a._tone(o, t + i * 0.028, 0.24, { type: 'triangle', f0: f, f1: f * 0.6, peak: 0.18 });
+    });
+  },
+  ricochet(a, o, t, p) {
+    // 命中完好重甲/无敌护甲的清脆金属跳弹声
+    a._tone(o, t, 0.12, { type: 'triangle', f0: 2400 * p, f1: 3750 * p, peak: 0.2 });
+    a._noise(o, t, 0.05, { type: 'highpass', f0: 4200, peak: 0.14 });
+  },
+  leechHiss(a, o, t, p) {
+    // 洞顶捕食触手伏击前兆嘶鸣
+    a._noise(o, t, 0.72, { type: 'bandpass', f0: 1800, f1: 4400, q: 3.4, peak: 0.36 });
+    a._tone(o, t + 0.08, 0.55, { type: 'sawtooth', f0: 520 * p, f1: 860 * p, peak: 0.14 });
+  },
+  detoCharge(a, o, t, p) {
+    // 熔岩巨爆虫临死 1.8 秒蓄能鸣笛
+    a._tone(o, t, 1.55, { type: 'sawtooth', f0: 110 * p, f1: 580 * p, a: 0.1, peak: 0.42, curve: 'exp' });
+    a._noise(o, t, 1.4, { type: 'bandpass', f0: 400, f1: 2400, q: 1.5, peak: 0.28 });
+  },
 };

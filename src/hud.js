@@ -432,7 +432,8 @@ export class HUD {
 
   // 漂浮 3D 伤害数字
   dmgNum(x, y, z, val, style = 'norm') {
-    if (!this.G.showDmgNums || val <= 0) return;
+    if (!this.G.showDmgNums) return;
+    if (typeof val === 'number' ? val <= 0 : !val) return;
     let slot = null;
     for (const d of this.dmgPool) {
       if (d.t <= 0) { slot = d; break; }
@@ -447,12 +448,13 @@ export class HUD {
         slot = this.dmgPool[0];
       }
     }
+    const isBig = style === 'thermal' || style === 'armorBreak';
     slot.x = x + (Math.random() - 0.5) * 0.45;
     slot.y = y + 0.2 + Math.random() * 0.3;
     slot.z = z + (Math.random() - 0.5) * 0.45;
     slot.vx = (Math.random() - 0.5) * 0.6;
-    slot.vy = style === 'weak' ? 1.8 : 1.3;
-    slot.t = style === 'weak' ? 0.78 : 0.58;
+    slot.vy = isBig ? 2.1 : style === 'weak' ? 1.8 : 1.3;
+    slot.t = isBig ? 1.15 : style === 'weak' ? 0.78 : 0.58;
     slot.max = slot.t;
     slot.node.textContent = style === 'weak' ? `${val}!` : String(val);
     slot.node.className = 'dnum ' + style;
@@ -725,7 +727,12 @@ export class HUD {
     // 敌人红点
     for (const en of G.enemies.list) {
       if (en.dead || en.state === 'burrow') continue;
-      dot(en.pos.x, en.pos.y, en.pos.z, en.boss ? '#ff3a2a' : en.type === 'warden' ? '#ff6ad5' : '#ff5a4a', en.boss ? 4.8 : en.def.cost >= 10 ? 3.0 : 1.9, en.boss);
+      dot(
+        en.pos.x, en.pos.y, en.pos.z,
+        en.boss ? '#ff3a2a' : en.def.golden ? '#ffe066' : en.def.detonator ? '#ff7a1a' : en.type === 'warden' ? '#ff6ad5' : '#ff5a4a',
+        en.boss ? 4.8 : en.def.detonator ? 4.2 : en.def.cost >= 10 ? 3.0 : 1.9,
+        en.boss || en.def.detonator
+      );
     }
     // 补给仓 / 矿骡 / 博斯科 / 空降舱
     for (const r of m.resupplies) if (r.uses > 0) dot(r.x, r.y, r.z, '#7dffb0', 3.2, false);
@@ -984,7 +991,9 @@ export class HUD {
     const aim = G.enemies.aim;
     if (aim && !aim.dead && !aim.boss) {
       e.aim.classList.add('on');
-      const flags = (aim.elite ? '精英 ' : '') + aim.name + (aim.frozen > 0 ? ' [冻结]' : aim.buffedT > 0 ? ' [强化]' : '');
+      const flags = (aim.elite ? '精英 ' : '') + aim.name
+        + (aim.frozen > 0 ? ' [冻结]' : aim.burn > 0 ? ' [灼烧]' : '')
+        + (aim.armorType === 'unbreakable' ? ' [正面重盾]' : aim.armorBroken ? ' [已破甲]' : aim.buffedT > 0 ? ' [强化]' : '');
       this.set('aimName', e.aimName, flags);
       e.aimBar.style.width = `${clamp((aim.hp / aim.maxHp) * 100, 0, 100)}%`;
     } else e.aim.classList.remove('on');

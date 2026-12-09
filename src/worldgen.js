@@ -1874,6 +1874,24 @@ export function generateWorld(world, seed, opts = {}) {
     lootbugs.push({ x, y: gy, z, rot: rng.range(0, 6.28), golden: isPocket ? rng.chance(0.55) : mutator === 'goldrush' ? rng.chance(0.42) : rng.chance(0.16) });
   }
 
+  // 洞顶捕食触手（蛰伏于非出生厅的高穹顶暗处，1~3 只，考验抬头照明与团队营救！）
+  const leeches = [];
+  const wantLeeches = clamp(1 + Math.floor((opts.length || 1) * 0.7 + ((opts.hazard || 2) >= 3 ? 1 : 0)), 1, 3);
+  const leechRooms = rooms.filter((r) => r !== start && r.ry >= 5.2);
+  for (let tries = 0; tries < 24 && leeches.length < wantLeeches && leechRooms.length; tries++) {
+    const r = rng.pick(leechRooms);
+    const ang = rng.range(0, Math.PI * 2);
+    const rr = rng.range(0.12, 0.56);
+    const lx = r.x + Math.cos(ang) * r.rx * rr;
+    const lz = r.z + Math.sin(ang) * r.rz * rr;
+    if (leeches.some((lc) => Math.hypot(lc.x - lx, lc.z - lz) < 9.5)) continue;
+    const gy = world.groundBelow(lx, r.floor + 3.2, lz, 6);
+    if (gy === null) continue;
+    const ch = world.raycast(lx, gy + 1.5, lz, 0, 1, 0, 18);
+    if (!ch.hit || ch.dist < 5.4 || ch.dist > 14.5) continue;
+    leeches.push({ x: ch.x, y: ch.y + 0.06, z: ch.z, floorY: gy, roomId: r.id });
+  }
+
   // ---------- 14. 精确落位出生点 / 空降舱 + 最终可完成性与六项品质体检 ----------
   const gy = world.groundBelow(spawn.x, start.floor + 3.2, spawn.z, 6);
   if (gy !== null) spawn.y = gy;
@@ -1981,6 +1999,7 @@ export function generateWorld(world, seed, opts = {}) {
     ceilDecos,
     hazards,
     lootbugs,
+    leeches,
     spawn,
     spawnYaw,
     pod,

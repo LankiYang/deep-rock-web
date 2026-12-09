@@ -144,13 +144,14 @@ transformed.z += cos(drgPh * 0.83 + 1.1) * 0.022 * drgHMask;\n`
         vec3 drgWNorm = length(drgWCross) > 1e-6 ? normalize(drgWCross) : vec3(0.0, 1.0, 0.0);
         if (!gl_FrontFacing) drgWNorm = -drgWNorm;
         float drgUp = clamp(drgWNorm.y, 0.0, 1.0);
-        float drgIsMetalOre = smoothstep(0.35, 0.72, vMat.y);
+        float drgIsScorch = smoothstep(0.45, 0.80, vMat.x) * smoothstep(0.45, 0.80, vMat.y);
+        float drgIsMetalOre = smoothstep(0.35, 0.72, vMat.y) * (1.0 - drgIsScorch);
         float drgIsMagnite = drgIsMetalOre * smoothstep(0.28, 0.14, vColor.g / max(vColor.r, 0.01));
         float drgIsGold = drgIsMetalOre * (1.0 - drgIsMagnite);
-        float drgIsPlat = smoothstep(0.35, 0.72, vMat.x) * smoothstep(0.04, 0.12, vGlow) * (1.0 - drgIsMetalOre);
-        float drgIsDirt = smoothstep(0.35, 0.72, vMat.x) * (1.0 - smoothstep(0.04, 0.12, vGlow)) * (1.0 - drgIsMetalOre);
-        float drgIsOre = smoothstep(0.14, 0.28, vGlow) * (1.0 - smoothstep(0.45, 0.75, vMat.x)) * (1.0 - drgIsMetalOre);
-        float drgIsRock = clamp(1.0 - drgIsOre - drgIsMetalOre - drgIsPlat - drgIsDirt, 0.0, 1.0);
+        float drgIsPlat = smoothstep(0.35, 0.72, vMat.x) * smoothstep(0.04, 0.12, vGlow) * (1.0 - drgIsMetalOre) * (1.0 - drgIsScorch);
+        float drgIsDirt = smoothstep(0.35, 0.72, vMat.x) * (1.0 - smoothstep(0.04, 0.12, vGlow)) * (1.0 - drgIsMetalOre) * (1.0 - drgIsScorch);
+        float drgIsOre = smoothstep(0.14, 0.28, vGlow) * (1.0 - smoothstep(0.45, 0.75, vMat.x)) * (1.0 - drgIsMetalOre) * (1.0 - drgIsScorch);
+        float drgIsRock = clamp(1.0 - drgIsOre - drgIsMetalOre - drgIsPlat - drgIsDirt - drgIsScorch, 0.0, 1.0);
 
         float drgStrata = sin(vWorldPos.y * 2.15 + sin(vWorldPos.x * 0.22 + vWorldPos.z * 0.2) * 2.0 + drgNoise(vWorldPos * 0.4) * 1.2) * 0.5 + 0.5;
         float drgStrataFine = sin(vWorldPos.y * 7.2 + drgNoise(vWorldPos * 1.1) * 2.1) * 0.5 + 0.5;
@@ -253,6 +254,15 @@ transformed.z += cos(drgPh * 0.83 + 1.1) * 0.022 * drgHMask;\n`
           vec3 metalF0 = mix(goldF0, magF0, drgIsMagnite);
           diffuseColor.rgb = mix(diffuseColor.rgb, metalF0, drgIsMetalOre);
         }
+        // 爆炸焦黑炽坑（C4 / 榴弹 / 自爆虫 / 熔岩巨爆虫炸出的碳黑焦壳 + 龟裂暗红余烬）
+        float drgScorchEmber = 0.0;
+        if (drgIsScorch > 0.04) {
+          float scCrack = abs(drgNoise(vWorldPos * 2.3 + vec3(drgGrain * 0.45)) * 2.0 - 1.0);
+          float scFine = drgNoise(vWorldPos * 8.5);
+          drgScorchEmber = smoothstep(0.11, 0.015, scCrack) * smoothstep(0.32, 0.78, drgNoise(vWorldPos * 0.65 + 3.7)) * drgIsScorch;
+          vec3 charCol = vec3(0.052, 0.043, 0.046) * (0.72 + 0.56 * scFine);
+          diffuseColor.rgb = mix(diffuseColor.rgb, charCol, drgIsScorch * 0.94);
+        }
       `;
 
       roughChunk += `
@@ -263,6 +273,7 @@ transformed.z += cos(drgPh * 0.83 + 1.1) * 0.022 * drgHMask;\n`
         else if (uBiome < 3.5) drgRough = mix(0.84 - drgGrain * 0.12, 0.16, drgSaltSpark);      // 盐坑陶土哑光 + 盐晶闪点
         else if (uBiome > 3.5) drgRough = mix(0.11, 0.82, drgSnowMask);                         // 坚冰镜面冰光，积雪柔哑
         drgRough = mix(drgRough, 0.88, drgIsPlat + drgIsDirt);
+        drgRough = mix(drgRough, 0.94, drgIsScorch);                                            // 焦炭哑光粗糙表层
         drgRough = mix(drgRough, mix(0.18, 0.06, drgOreFacet), drgIsOre);                       // 晶矿：玻璃级锐利反光晶面 0.06~0.18
         drgRough = mix(drgRough, mix(0.28, 0.12, drgGoldFacet), drgIsGold);                     // 24K 纯金：抛光棱面 0.12 镜面 + 锻打凹槽 0.28 缎金
         drgRough = mix(drgRough, mix(0.36, 0.14, drgGoldFacet), drgIsMagnite);                  // 赤铁：粗糙黑铁 0.36 + 抛光赤铜脉 0.14
@@ -273,7 +284,7 @@ transformed.z += cos(drgPh * 0.83 + 1.1) * 0.022 * drgHMask;\n`
         float drgMetal = 0.05;
         if (uBiome < 0.5) drgMetal = 0.10;
         else if (uBiome > 3.5) drgMetal = mix(0.12, 0.02, drgSnowMask);
-        drgMetal = mix(drgMetal, 0.02, drgIsPlat + drgIsDirt);
+        drgMetal = mix(drgMetal, 0.02, drgIsPlat + drgIsDirt + drgIsScorch);
         drgMetal = mix(drgMetal, 0.14, drgIsOre);                                               // 晶矿保持真电介质玻璃反光（白高光 + 深宝石内色）
         drgMetal = mix(drgMetal, 0.96, drgIsGold);                                              // 24K 黄金真实纯金属度 0.96
         drgMetal = mix(drgMetal, 0.90, drgIsMagnite);                                           // 赤铁矿金属度 0.90
@@ -364,6 +375,15 @@ transformed.z += cos(drgPh * 0.83 + 1.1) * 0.022 * drgHMask;\n`
             drgEmissive += vec3(0.20, 0.76, 1.15) * drgCrystalVein * 0.48;
           }
         }
+
+        // 爆炸焦坑暗红余烬龟裂发光（与焦黑碳壁形成强烈冷暖对比）
+        if (drgScorchEmber > 0.01) {
+          float sPulse = 0.78 + 0.28 * sin(uTime * 3.1 + vWorldPos.x * 1.1 + vWorldPos.z * 0.9);
+          vec3 emberCol = mix(vec3(1.55, 0.24, 0.02), vec3(2.35, 0.95, 0.14), smoothstep(0.45, 0.92, drgScorchEmber));
+          drgEmissive += emberCol * drgScorchEmber * sPulse;
+        }
+        // 低多边形棱面微轮廓捕捉（让头灯/照明弹扫过凿刻岩壁时呈现 DRG 标志性硬朗切面光影）
+        drgEmissive += uRimColor * pow(1.0 - drgNdotV, 3.2) * drgIsRock * (0.045 + 0.045 * drgUp);
 
         // 3D 声呐扫描波（Tab）
         if (uScanStrength > 0.005) {
@@ -1245,6 +1265,131 @@ export class World {
     return res;
   }
 
+  // 爆炸弹坑焦黑涂装（亦可用于黄金巨爆虫将整座球坑涂装为 24K 纯金矿壁！）
+  scorchSphere(cx, cy, cz, r, matId = MAT.SCORCH, shellThick = 1.25) {
+    const outer = r + shellThick;
+    const inner = Math.max(0, r - 0.35);
+    const i0 = Math.max(1, Math.floor(cx - outer - 1)), i1 = Math.min(this.W - 1, Math.ceil(cx + outer + 1));
+    const j0 = Math.max(1, Math.floor(cy - outer - 1)), j1 = Math.min(this.H - 1, Math.ceil(cy + outer + 1));
+    const k0 = Math.max(1, Math.floor(cz - outer - 1)), k1 = Math.min(this.D - 1, Math.ceil(cz + outer + 1));
+    const d = this.d, mat = this.mat;
+    const isGold = matId === MAT.GOLD;
+    let changed = false;
+    for (let j = j0; j <= j1; j++) {
+      const dy = j - cy;
+      for (let k = k0; k <= k1; k++) {
+        const dz = k - cz;
+        let b = this.idx(i0, j, k);
+        for (let i = i0; i <= i1; i++, b++) {
+          if (d[b] <= 0) continue;
+          const dist = Math.hypot(i - cx, dy, dz);
+          if (dist < inner || dist > outer) continue;
+          const m = mat[b];
+          if (m === MAT.BEDROCK || m === MAT.POD || m === MAT.EGG || m === MAT.COCOON || m === MAT.AQUARQ) continue;
+          if (!isGold && MAT_INFO[m] && MAT_INFO[m].res) continue; // 普通爆破不覆盖未挖掉的矿脉
+          if (m !== matId) {
+            mat[b] = matId;
+            changed = true;
+          }
+        }
+      }
+    }
+    if (changed) this._markDirty(i0, j0, k0, i1, j1, k1);
+    return changed;
+  }
+
+  // 悬空矿脉自动崩解（DRG 经典技巧：挖断支撑岩石后，脱离母岩的悬空矿脉整片崩裂掉落！）
+  shatterFloatingOre(cx, cy, cz, searchR = 4) {
+    const R = Math.min(5, Math.max(3, Math.ceil(searchR)));
+    const i0 = Math.max(1, Math.floor(cx - R)), i1 = Math.min(this.W - 2, Math.ceil(cx + R));
+    const j0 = Math.max(1, Math.floor(cy - R)), j1 = Math.min(this.H - 2, Math.ceil(cy + R));
+    const k0 = Math.max(1, Math.floor(cz - R)), k1 = Math.min(this.D - 2, Math.ceil(cz + R));
+    const sx = i1 - i0 + 1, sy = j1 - j0 + 1, sz = k1 - k0 + 1;
+    const totalBox = sx * sy * sz;
+    if (totalBox <= 0 || totalBox > 3500) return { total: 0, counts: {}, points: [] };
+
+    const visited = new Uint8Array(totalBox);
+    const d = this.d, mat = this.mat;
+    const isOreMat = (m) => !!(MAT_INFO[m] && MAT_INFO[m].res);
+    const lIdx = (x, y, z) => (x - i0) + sx * ((z - k0) + sz * (y - j0));
+
+    const counts = {};
+    const points = [];
+    let total = 0;
+    let minX = i1, maxX = i0, minY = j1, maxY = j0, minZ = k1, maxZ = k0;
+    const qx = [], qy = [], qz = [];
+    const compX = [], compY = [], compZ = [], compM = [];
+    const dirs = [[1, 0, 0], [-1, 0, 0], [0, 1, 0], [0, -1, 0], [0, 0, 1], [0, 0, -1]];
+
+    for (let y = j0; y <= j1; y++) {
+      for (let z = k0; z <= k1; z++) {
+        let wb = this.idx(i0, y, z);
+        for (let x = i0; x <= i1; x++, wb++) {
+          if (d[wb] <= 0 || !isOreMat(mat[wb])) continue;
+          const li = lIdx(x, y, z);
+          if (visited[li]) continue;
+
+          // BFS 收集这块矿石连通分量，检查是否与任何非矿实心岩层或搜索框外边界相连
+          visited[li] = 1;
+          qx.length = qy.length = qz.length = 0;
+          compX.length = compY.length = compZ.length = compM.length = 0;
+          qx.push(x); qy.push(y); qz.push(z);
+          let supported = false;
+          let head = 0;
+          while (head < qx.length) {
+            const ux = qx[head], uy = qy[head], uz = qz[head];
+            head++;
+            const uw = this.idx(ux, uy, uz);
+            compX.push(ux); compY.push(uy); compZ.push(uz); compM.push(mat[uw]);
+            if (ux === i0 || ux === i1 || uy === j0 || uy === j1 || uz === k0 || uz === k1) {
+              supported = true;
+            }
+            for (let di = 0; di < 6; di++) {
+              const nx = ux + dirs[di][0], ny = uy + dirs[di][1], nz = uz + dirs[di][2];
+              const nw = this.idx(nx, ny, nz);
+              if (d[nw] <= 0) continue;
+              const nm = mat[nw];
+              if (!isOreMat(nm)) {
+                supported = true;
+                continue;
+              }
+              if (nx < i0 || nx > i1 || ny < j0 || ny > j1 || nz < k0 || nz > k1) {
+                supported = true;
+                continue;
+              }
+              const nli = lIdx(nx, ny, nz);
+              if (!visited[nli]) {
+                visited[nli] = 1;
+                qx.push(nx); qy.push(ny); qz.push(nz);
+              }
+            }
+          }
+
+          if (!supported && compX.length > 0 && compX.length <= 42) {
+            for (let c = 0; c < compX.length; c++) {
+              const px = compX[c], py = compY[c], pz = compZ[c], pm = compM[c];
+              const pw = this.idx(px, py, pz);
+              d[pw] = -0.65;
+              mat[pw] = MAT.AIR;
+              counts[pm] = (counts[pm] || 0) + 1;
+              total++;
+              if (points.length < 18) points.push({ x: px, y: py, z: pz, mat: pm });
+              if (px < minX) minX = px; if (px > maxX) maxX = px;
+              if (py < minY) minY = py; if (py > maxY) maxY = py;
+              if (pz < minZ) minZ = pz; if (pz > maxZ) maxZ = pz;
+            }
+          }
+        }
+      }
+    }
+
+    if (total > 0) {
+      this._markDirty(minX, minY, minZ, maxX, maxY, maxZ);
+      this.navDirty.push([minX - 1, minY - 2, minZ - 1, maxX + 1, maxY + 2, maxZ + 1]);
+    }
+    return { total, counts, points };
+  }
+
   // 回填实体（工程平台、钻出的落石等）。shape(x,y,z) 返回 <0 表示在实体内
   addSolid(i0, j0, k0, i1, j1, k1, shape, matId) {
     const d = this.d, mat = this.mat;
@@ -1670,12 +1815,14 @@ export class World {
             const cavity = clamp(0.95 - cAvg * 0.12, 0.68, 1.06);
             const sdfAo = clamp(1.12 - occ * 0.64, 0.36, 1.08) * cavity;
             const slopeTint = 0.86 + ony * 0.18;
-            const ao = m === MAT.ROCK || m === MAT.HARD || m === MAT.DIRT ? clamp(sdfAo * slopeTint, 0.34, 1.12) : 0.84 + sdfAo * 0.2;
+            const ao = m === MAT.ROCK || m === MAT.HARD || m === MAT.DIRT || m === MAT.SCORCH ? clamp(sdfAo * slopeTint, 0.34, 1.12) : 0.84 + sdfAo * 0.2;
             ec[e * 3] = r * ao;
             ec[e * 3 + 1] = g * ao;
             ec[e * 3 + 2] = bl * ao;
             eg[e] = info.glow;
-            em[e] = (m === MAT.PLATFORM || m === MAT.DIRT ? 0xff00 : 0) | (m === MAT.GOLD || m === MAT.MAGNITE ? 0x00ff : 0);
+            em[e] = m === MAT.SCORCH
+              ? 0xffff
+              : (m === MAT.PLATFORM || m === MAT.DIRT ? 0xff00 : 0) | (m === MAT.GOLD || m === MAT.MAGNITE ? 0x00ff : 0);
           }
           const ti = ci << 4;
           for (let q = 0; triTable[ti + q] !== -1; q += 3) {
