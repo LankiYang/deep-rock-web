@@ -344,11 +344,11 @@ export const TRADE_PRICES = {
 };
 
 export const HAZARDS = [
-  { level: 1, name: '学徒', hp: 0.72, dmg: 0.58, speed: 0.92, budget: 0.6, xp: 1.0, swarmEvery: 1.25 },
-  { level: 2, name: '助手', hp: 0.95, dmg: 0.85, speed: 1.0, budget: 0.85, xp: 1.25, swarmEvery: 1.1 },
-  { level: 3, name: '工匠', hp: 1.22, dmg: 1.12, speed: 1.06, budget: 1.15, xp: 1.6, swarmEvery: 1.0 },
-  { level: 4, name: '专家', hp: 1.55, dmg: 1.42, speed: 1.12, budget: 1.5, xp: 2.1, swarmEvery: 0.9 },
-  { level: 5, name: '大师', hp: 1.98, dmg: 1.82, speed: 1.18, budget: 1.95, xp: 2.8, swarmEvery: 0.8 },
+  { level: 1, name: '学徒', tag: '轻松探矿', hp: 0.72, dmg: 0.52, speed: 0.85, budget: 0.64, atkCdMul: 1.32, projSpd: 0.84, eliteRate: 0.00, xp: 1.0, swarmEvery: 1.24, calmMul: 1.28 },
+  { level: 2, name: '助手', tag: '标准作业', hp: 0.92, dmg: 0.78, speed: 0.96, budget: 0.88, atkCdMul: 1.12, projSpd: 0.94, eliteRate: 0.02, xp: 1.25, swarmEvery: 1.08, calmMul: 1.08 },
+  { level: 3, name: '工匠', tag: '高危深潜', hp: 1.12, dmg: 1.06, speed: 1.06, budget: 1.16, atkCdMul: 0.96, projSpd: 1.04, eliteRate: 0.06, xp: 1.6, swarmEvery: 0.96, calmMul: 0.94 },
+  { level: 4, name: '专家', tag: '极限危机', hp: 1.34, dmg: 1.38, speed: 1.16, budget: 1.46, atkCdMul: 0.84, projSpd: 1.14, eliteRate: 0.11, xp: 2.1, swarmEvery: 0.86, calmMul: 0.82 },
+  { level: 5, name: '大师', tag: '致命绝境', hp: 1.56, dmg: 1.72, speed: 1.26, budget: 1.78, atkCdMul: 0.74, projSpd: 1.24, eliteRate: 0.16, xp: 2.8, swarmEvery: 0.76, calmMul: 0.72 },
 ];
 
 // ---------- 升级（保留原有全部 25 个 ID + 新增博斯科与通用升级） ----------
@@ -425,7 +425,7 @@ export const RADIO = {
     '地震仪读数异常——很多条腿正在朝你移动。',
     '注意，虫群！希望你的枪已经上膛。',
   ],
-  swarmEnd: ['虫群信号减弱。干得漂亮，矿工。', '虫潮退去。清理一下甲壳继续采矿吧。'],
+  swarmEnd: ['虫群信号减弱。趁休整窗口采矿、存矿或呼叫补给吧。', '虫潮已清扫！抓紧宝贵的喘息时间推进矿道。'],
   nitraLow: ['硝晶不足。记住，没有弹药就没有绩效。'],
   resupply: ['补给仓正在钻孔下落！注意别站在绿色信标下面。'],
   mule: ['矿骡正在赶来。它比你们任何人都可靠。'],

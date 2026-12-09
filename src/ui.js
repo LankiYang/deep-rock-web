@@ -232,12 +232,16 @@ export class UI {
         <div class="biome-ov"><b>${b.name}</b></div>
       </button>`;
     }).join('');
-    const lengths = [1, 2, 3].map((l) => `<button class="chip ${sel.length === l ? 'on' : ''}" data-length="${l}" data-hub-focus="length-${l}" aria-pressed="${sel.length === l}">${lengthSpec(l).name}</button>`).join('');
+    const lengths = [1, 2, 3].map((l) => {
+      const sp = lengthSpec(l);
+      const tTxt = sp.targetMin ? `${sp.targetMin[0]}-${sp.targetMin[1]}分` : '';
+      return `<button class="chip ${sel.length === l ? 'on' : ''}" data-length="${l}" data-hub-focus="length-${l}" aria-pressed="${sel.length === l}" title="${sp.paceLabel || ''}"><b>${sp.name}</b>${tTxt ? `<small>${tTxt}</small>` : ''}</button>`;
+    }).join('');
     const complexities = [1, 2, 3].map((c) => {
       const cs = complexitySpec(c);
       return `<button class="chip ${(sel.complexity || 2) === c ? 'on' : ''}" data-complexity="${c}" data-hub-focus="complexity-${c}" aria-pressed="${(sel.complexity || 2) === c}" title="${cs.desc}"><b>${cs.pips}</b> ${cs.name}</button>`;
     }).join('');
-    const hazards = HAZARDS.map((h) => `<button class="chip hz ${sel.hazard === h.level ? 'on' : ''}" data-hazard="${h.level}" data-hub-focus="hazard-${h.level}" aria-pressed="${sel.hazard === h.level}"><b>${h.level}</b> ${h.name}</button>`).join('');
+    const hazards = HAZARDS.map((h) => `<button class="chip hz ${sel.hazard === h.level ? 'on' : ''}" data-hazard="${h.level}" data-hub-focus="hazard-${h.level}" aria-pressed="${sel.hazard === h.level}" title="${h.name} · ${h.tag || ''}"><b>${h.level}</b> ${h.name}</button>`).join('');
     const muts = MUTATOR_ORDER.map((id) => {
       const mt = MUTATORS[id];
       const badge = mt.xpMul ? ` ×${mt.xpMul}XP` : mt.bonus > 0 ? ` +${Math.round(mt.bonus * 100)}%` : '';
@@ -284,13 +288,14 @@ export class UI {
   missionSummaryHtml() {
     const { cls, mission, biome, length, complexity, hazard, squadMode, mutator } = this.sel;
     const hz = HAZARDS[hazard - 1];
+    const ls = lengthSpec(length);
     const cs = complexitySpec(complexity || 2);
     const mt = MUTATORS[mutator] || MUTATORS.none;
     const totalXp = (hz.xp * (1 + mt.bonus) * (mt.xpMul || 1)).toFixed(2).replace(/\.00$/, '');
     const beer = this.G.activeBeer;
     return `<div class="summary">
       <div class="sum-text">
-        <div class="sum-a"><b>${missionGoal(MISSIONS[mission], length)}</b><span>${BIOMES[biome].name} · 长度${lengthSpec(length).name} · 复杂度${cs.name}(${cs.pips}) · 危险 ${hz.level}</span></div>
+        <div class="sum-a"><b>${missionGoal(MISSIONS[mission], length)}</b><span>${BIOMES[biome].name} · 长度${ls.name}(${ls.paceLabel || ''}) · 复杂度${cs.name}(${cs.pips}) · 危险 ${hz.level} ${hz.name}</span></div>
         <div class="sum-b">${CLASSES[cls].name} · ${squadMode === 'solo' ? '单人 + 岩蜂 X-17' : '四人 AI 小队'} · 经验 ×${totalXp}${mt.id !== 'none' ? ` · ${mt.name}` : ''}${beer ? ` · 特饮：${beer.name}` : ''}</div>
       </div>
       <button class="btn big primary go" data-act="deploy">发射空降舱</button>
@@ -670,9 +675,10 @@ export class UI {
         <div class="res-grid">
           <div class="res-col">
             <div class="res-h">战报</div>
-            <div class="r-line"><span>用时</span><b>${mm} 分 ${ss} 秒</b></div>
-            <div class="r-line"><span>击杀异虫</span><b>${r.kills}</b></div>
-            <div class="r-line"><span>开采矿物</span><b>${r.mined}</b></div>
+            <div class="r-line"><span>用时</span><b>${mm} 分 ${ss} 秒${r.targetMin ? `（目标 ${r.targetMin[0]}-${r.targetMin[1]} 分）` : ''}</b></div>
+            ${r.success && r.paceGrade ? `<div class="r-line"><span>推进节奏评级</span><b style="color:${r.paceGrade === 'S' ? '#94d158' : r.paceGrade === 'A' ? '#f2f4f5' : '#c9bc9c'}">${r.paceGrade} 级</b></div>` : ''}
+            <div class="r-line"><span>击杀异虫 / 虫潮</span><b>${r.kills} 只 · ${r.swarmsCleared ?? 0} 波</b></div>
+            <div class="r-line"><span>开采矿物 / 探索</span><b>${r.mined} · ${r.roomsVisited ?? 1}/${r.roomsTotal ?? 1} 厅</b></div>
             <div class="r-line"><span>${secName}</span><b>${r.fossils} / ${r.fossilTotal}</b></div>
           </div>
           <div class="res-col">

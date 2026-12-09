@@ -62,6 +62,7 @@ export class EnemySystem {
     this.boss = null;
     this.alive = 0;
     this.mutator = 'none';
+    this.teamScale = { budgetMul: 1, largeHpMul: 1, bossHpMul: 1 };
     this.killStreak = 0;
     this.streakT = 0;
     this._tentGeo = new THREE.CylinderGeometry(0.065, 0.048, 1, 7);
@@ -91,9 +92,10 @@ export class EnemySystem {
     }
   }
 
-  setHazard(h, mutator = 'none') {
+  setHazard(h, mutator = 'none', teamScale = null) {
     this.hazard = h;
     this.mutator = mutator;
+    this.teamScale = teamScale || { budgetMul: 1, largeHpMul: 1, bossHpMul: 1 };
   }
 
   markSeen(type) {
@@ -146,28 +148,31 @@ export class EnemySystem {
 
     const elite = !!o.elite;
     const lethalMul = this.mutator === 'lethal' ? 1.3 : 1;
+    const ts = this.teamScale || { largeHpMul: 1, bossHpMul: 1 };
+    const sizeHpMul = def.boss ? (ts.bossHpMul || 1) : (def.cost >= 10 || def.detonator) ? (ts.largeHpMul || 1) : 1;
     const e = {
       type, def, model: md, pos: new THREE.Vector3(x, y, z), vel: new THREE.Vector3(), yaw: Math.random() * 6.28,
-      maxHp: def.hp * hz.hp * (elite ? 2.4 : 1) * (o.hpMul || 1),
-      speed: def.speed * hz.speed * (0.92 + Math.random() * 0.16) * (elite ? 1.12 : 1),
-      dmgMul: hz.dmg * lethalMul * (elite ? 1.45 : 1),
+      maxHp: def.hp * hz.hp * sizeHpMul * (elite ? 2.15 : 1) * (o.hpMul || 1),
+      speed: def.speed * hz.speed * (0.93 + Math.random() * 0.14) * (elite ? 1.12 : 1),
+      dmgMul: hz.dmg * lethalMul * (elite ? 1.38 : 1),
       radius: def.radius * (elite ? 1.22 : 1),
       height: def.height * (elite ? 1.22 : 1),
       scale: md.scale * (elite ? 1.22 : 1),
-      state: o.state || 'spawn', stateT: 0, cd: 0.4 + Math.random() * 0.6, phase: Math.random() * 6,
+      state: o.state || 'spawn', stateT: 0, cd: (0.45 + Math.random() * 0.55) * (hz.atkCdMul || 1), phase: Math.random() * 6,
       flash: 0, burn: 0, burnDps: 0, freeze: 0, frozen: 0, slowT: 0, slowMul: 1, vulnT: 0, buffedT: 0,
       auraT: 0.5, elite, dead: false, ichor: ICHOR[type], node: -1, nodeT: Math.random() * 0.3,
       stuckT: 0, noPathT: 0, lastX: x, lastZ: z, progT: 0,
       fuse: 0, orbit: Math.random() * 6.28, orbitDir: Math.random() < 0.5 ? 1 : -1, burst: 0,
-      sprayCd: 2, chargeCd: 4 + Math.random() * 3, charge: null,
-      boss: !!def.boss, weakMul: 1, armorOff: 0, atkDur: 0.34, spawnY: y, hitT: 99, name: def.name,
+      sprayCd: 1.8 * (hz.atkCdMul || 1), chargeCd: (4 + Math.random() * 3) * (hz.atkCdMul || 1), charge: null,
+      boss: !!def.boss, weakMul: 1, armorOff: 0, atkDur: 0.32 * (0.78 + 0.22 * (hz.atkCdMul || 1)), spawnY: y, hitT: 99, name: def.name,
       armorType: def.armorType || null,
-      maxArmorHp: def.armorHp ? Math.round(def.armorHp * hz.hp * (elite ? 1.45 : 1)) : 0,
-      armorHp: def.armorHp ? Math.round(def.armorHp * hz.hp * (elite ? 1.45 : 1)) : 0,
+      maxArmorHp: def.armorHp ? Math.round(def.armorHp * hz.hp * sizeHpMul * (elite ? 1.38 : 1)) : 0,
+      armorHp: def.armorHp ? Math.round(def.armorHp * hz.hp * sizeHpMul * (elite ? 1.38 : 1)) : 0,
       armorBroken: false, thermalCd: 0,
       shell: 0, maxShell: 0, phaseNum: 1, shellRegenT: 0, doubleSlam: false, dmgNumAcc: 0, dmgNumT: 0,
-      slamCd: 3.5 + Math.random() * 2, meltT: 0, meltMax: 1.85, glowSrc: null,
+      slamCd: (3.4 + Math.random() * 1.8) * (hz.atkCdMul || 1), meltT: 0, meltMax: 1.85, glowSrc: null,
       leechState: 'idle', leechT: 0, tentLen: 0, tentMesh: null, clawMesh: null, biteCd: 0,
+      swarmTag: !!o.swarmTag,
     };
     e.hp = e.maxHp;
     e.damage = (amount, info) => this.damageEnemy(e, amount, info);
@@ -230,22 +235,26 @@ export class EnemySystem {
     return e;
   }
 
-  spawnNear(type, minD = 12, maxD = 26, o = {}) {
+  spawnNear(type, minD = 14, maxD = 28, o = {}) {
     const G = this.G;
     const w = G.world;
     const p = G.player.pos;
-    for (let t = 0; t < 22; t++) {
-      const a = Math.random() * 6.28;
+    const anchor = o.around || p;
+    const safePlayerDist = o.around ? 8.5 : Math.max(9.5, minD * 0.72);
+    for (let t = 0; t < 24; t++) {
+      const a = o.dirAngle !== undefined
+        ? o.dirAngle + (Math.random() - 0.5) * (o.dirArc || 1.25)
+        : Math.random() * 6.28;
       const d = minD + Math.random() * (maxD - minD);
-      const x = p.x + Math.cos(a) * d, z = p.z + Math.sin(a) * d;
-      const y = p.y + (Math.random() - 0.4) * 8;
+      const x = anchor.x + Math.cos(a) * d, z = anchor.z + Math.sin(a) * d;
+      const y = anchor.y + (Math.random() - 0.4) * 7;
       const nd = w.findNode(x, y, z, 3, 3);
       if (nd < 0) continue;
       if (w.navDist[nd] === 32767) continue;
       w.nodePos(nd, _np);
       const gy = w.groundBelow(_np.x, _np.y + 0.3, _np.z, 3);
       if (gy === null) continue;
-      if (Math.hypot(_np.x - p.x, _np.z - p.z) < minD * 0.6) continue;
+      if (Math.hypot(_np.x - p.x, _np.z - p.z) < safePlayerDist) continue;
       if (o.avoidPod && Math.hypot(_np.x - G.mission.pod.x, _np.z - G.mission.pod.z) < 5) continue;
       return this.spawn(type, _np.x, gy, _np.z, o);
     }
@@ -993,7 +1002,7 @@ export class EnemySystem {
       }
       if (t >= 1) {
         e.state = 'chase';
-        e.cd = 0.55 + Math.random() * 0.5;
+        e.cd = (0.58 + Math.random() * 0.45) * (this.hazard?.atkCdMul || 1);
       }
       this.applyMove(e, dt, 0, 0, 0);
       return;
@@ -1012,12 +1021,14 @@ export class EnemySystem {
     // 吐酸虫 / 织网喷射虫
     if (e.type === 'spitter' || e.type === 'webspitter') {
       const isWeb = e.type === 'webspitter';
+      const cdMul = this.hazard?.atkCdMul || 1;
+      const pMul = this.hazard?.projSpd || 1;
       e.sprayCd -= dt;
       const maxR = isWeb ? 23 : 20;
       const los = dist < maxR && w.los(e.pos.x, e.pos.y + e.height * 0.9, e.pos.z, p.pos.x, p.pos.y + 0.9, p.pos.z);
       if (!lured && los && e.sprayCd <= 0 && !p.dead && !p.downed) {
-        e.sprayCd = (isWeb ? 2.8 : 2.3) + Math.random() * 0.8;
-        this.spit(e, e.pos.x, e.pos.y + e.height * 0.9, e.pos.z, p.pos.x, p.pos.y + 0.85, p.pos.z, isWeb ? 24 : 17, isWeb ? 5 : 11, isWeb ? 'web' : 'acid', def.dmg);
+        e.sprayCd = ((isWeb ? 2.9 : 2.4) + Math.random() * 0.8) * cdMul;
+        this.spit(e, e.pos.x, e.pos.y + e.height * 0.9, e.pos.z, p.pos.x, p.pos.y + 0.85, p.pos.z, (isWeb ? 23 : 17) * pMul, isWeb ? 5 : 11, isWeb ? 'web' : 'acid', def.dmg);
         G.audio.play('spit', { pos: e.pos, vol: 0.85, pitch: isWeb ? 1.45 : 1 });
       }
       let mx = 0, mz = 0;
@@ -1071,20 +1082,23 @@ export class EnemySystem {
         return;
       }
       if (!lured && !p.dead && !p.downed && dist < 7.5 && e.sprayCd <= 0 && w.los(e.pos.x, e.pos.y + 1, e.pos.z, p.pos.x, p.pos.y + 0.9, p.pos.z)) {
-        e.sprayCd = 3.2;
+        e.sprayCd = 3.5 * (this.hazard?.atkCdMul || 1);
         e.burst = 5;
         e.burstT = 0;
+        e.sprayYaw = Math.atan2(dx, dz);
       }
       if (e.burst > 0) {
         e.burstT -= dt;
         if (e.burstT <= 0) {
-          e.burstT = 0.09;
+          e.burstT = 0.095;
           e.burst--;
-          const ax = dx / (distH || 1), az = dz / (distH || 1);
+          const ax = Math.sin(e.sprayYaw ?? e.yaw), az = Math.cos(e.sprayYaw ?? e.yaw);
           for (let i = 0; i < 5; i++) {
             G.fx.p(e.pos.x + ax * 1.4, e.pos.y + 1.0, e.pos.z + az * 1.4, ax * 13 + (Math.random() - 0.5) * 6, 1 + Math.random() * 2, az * 13 + (Math.random() - 0.5) * 6, 0.5, 0.36, 0.95, 0x9dff4a, 0.68, 2, 1.2);
           }
-          if (!p.dead && !p.downed && distH < 7.5 && Math.abs(p.pos.y - e.pos.y) < 2.5) this.hurtPlayer(e, 7);
+          // 真实锥形判定：绕到禁卫背后可完全规避正面酸雾吐息！
+          const toDot = (dx * ax + dz * az) / (distH || 1);
+          if (!p.dead && !p.downed && distH < 7.5 && toDot > 0.54 && Math.abs(p.pos.y - e.pos.y) < 2.5) this.hurtPlayer(e, 6.5);
           G.audio.play('spit', { pos: e.pos, vol: 0.6 });
         }
       }
@@ -1256,15 +1270,16 @@ export class EnemySystem {
     if (e.burst > 0) {
       e.burstT -= dt;
       if (e.burstT <= 0) {
-        e.burstT = 0.16;
+        e.burstT = 0.17;
         e.burst--;
-        this.spit(e, e.pos.x, e.pos.y - 0.1, e.pos.z, p.pos.x, p.pos.y + 0.8, p.pos.z, 30, 2, 'acid', def.dmg, true);
+        const pMul = this.hazard?.projSpd || 1;
+        this.spit(e, e.pos.x, e.pos.y - 0.1, e.pos.z, p.pos.x, p.pos.y + 0.8, p.pos.z, 28 * pMul, 2, 'acid', def.dmg, true);
         G.audio.play('spit', { pos: e.pos, vol: 0.7, pitch: 1.3 });
       }
     } else if (e.cd <= 0 && dist < def.reach && !p.dead && !p.downed && w.los(e.pos.x, e.pos.y, e.pos.z, p.pos.x, p.pos.y + 0.9, p.pos.z)) {
-      e.cd = 2.6 + Math.random();
+      e.cd = (2.7 + Math.random()) * (this.hazard?.atkCdMul || 1);
       e.burst = 3;
-      e.burstT = 0.25;
+      e.burstT = 0.32;
     }
   }
 

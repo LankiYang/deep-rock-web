@@ -56,6 +56,7 @@ export class Player {
     this.sprinting = false;
     this.lampOn = true;
     this.lastHurt = -99;
+    this._hitBurstT = 0;
     this.lowHpWarned = false;
     this.kick = 0;
     this.roll = 0;
@@ -105,6 +106,11 @@ export class Player {
       }
     }
     if (G.mission.inShield && type !== 'test') dmg *= 0.4;
+    // 防同帧多虫叠伤秒杀保护（0.14s 极短受击窗口内后续贴身叠伤按 45% 折算，保留被围杀的致命压力但不出现莫名瞬间蒸发）
+    if (type !== 'test' && type !== 'fall' && type !== 'explosive') {
+      if (this._hitBurstT > 0) dmg *= 0.45;
+      this._hitBurstT = 0.14;
+    }
     if (dmg <= 0.1) return;
     this.lastHurt = G.time;
     this.shieldTimer = this.stats.shieldDelay;
@@ -180,6 +186,7 @@ export class Player {
     const grav = BASE_GRAV * (this.stats.gravMul || 1);
 
     if (this.graceT > 0) this.graceT -= dt;
+    if (this._hitBurstT > 0) this._hitBurstT = Math.max(0, this._hitBurstT - dt);
     if (this.leechDropGrace > 0) this.leechDropGrace -= dt;
     if (this.mantleCd > 0) this.mantleCd -= dt;
     if (this.slowT > 0) {

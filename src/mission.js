@@ -33,12 +33,14 @@ export class Mission {
     this.nitra = 0;
     this.banked = { morkite: 0, gold: 0, croppa: 0, enor: 0, jadiz: 0, magnite: 0, bitter: 0 };
     this.eggsDeposited = 0;
+    this.eggsPulled = 0;
     this.aquarqsDeposited = 0;
     this.bossesKilled = 0;
     this.fossils = 0;
     this.fossilTotal = G.gen.secondaryGoal || G.gen.fossils.length;
     this.primaryDone = false;
     this.countdown = 0;
+    this.extractStartDist = 0;
     this.boarding = 0;
     this.podLanded = false;
     this.pod = { x: G.gen.pod.x, y: G.gen.pod.y, z: G.gen.pod.z };
@@ -829,7 +831,9 @@ export class Mission {
       this._spawnCarryItem('egg', px, py + 0.55, pz, 0, 0, 0, best);
       G.audio.play('levelup', { vol: 0.5 });
       this.radio('egg');
-      G.director.triggerSwarm(0.55, true);
+      this.eggsPulled++;
+      if (G.director.onEggPulled) G.director.onEggPulled(this.eggsPulled, this.spec.eggs);
+      else G.director.triggerSwarm(0.55, true);
     }
   }
 
@@ -882,7 +886,8 @@ export class Mission {
       G.audio.play('roar', { vol: 1, ref: 20 });
       this.radio('cocoon');
       G.hud.banner('无畏巨虫 · 第 1 阶段', '先击碎黄色重甲壳，再集火背部囊泡');
-      G.director.triggerSwarm(0.35, false);
+      // Boss 战聚焦三阶段对决：高危难度仅附带极少量幼虫护卫，不再额外叠大虫潮
+      if (this.hazard.level >= 3) G.director.triggerSwarm(0.22, false);
     }
   }
 
@@ -1130,25 +1135,51 @@ export class Mission {
     return true;
   }
 
-  // ---------- 撤离绿色导航信标（从玩家沿洞穴流场一路标回撤离舱！） ----------
+  // ---------- 撤离绿色导航信标（从玩家沿洞穴流场一路标回撤离舱，自动兼容未挖开的压实土通道！） ----------
   buildExtractTrail() {
     this.clearBeacons();
     const G = this.G;
     const w = G.world;
     const p = G.player.pos;
-    // 临时以撤离舱为中心算全图流场，找出从玩家到撤离舱的完整可步行路径
+    // 使用严格对称可步行 BFS（|Δy| <= 1 且兼容压实土），杜绝撤离信标把玩家引向爬不上去的 4m 陡崖！
     w.flushNavDirty();
-    w.updateFlow(this.pod.x, this.pod.y + 1.0, this.pod.z, 360);
+    w.computeWalkableBFS(this.pod.x, this.pod.y + 1.0, this.pod.z, { maxSteps: 460, treatDirtAsOpen: true });
     let cur = w.findNode(p.x, p.y + 0.8, p.z, 4, 3);
+    const usedDirtBfs = true;
+    const pathMeters = (cur >= 0 && w.navDist[cur] !== 32767)
+      ? w.navDist[cur]
+      : Math.round(Math.hypot(this.pod.x - p.x, this.pod.y - p.y, this.pod.z - p.z));
     const pts = [];
     let guard = 0;
-    while (cur >= 0 && w.navDist[cur] > 2 && guard++ < 260) {
-      const nx = w.nextNode(cur);
+    const sx = w.sx, sz = w.sz, sy = w.syStride;
+    const stepNext = (node) => {
+      if (!usedDirtBfs) return w.nextNode(node);
+      const i = node % sx, t = (node - i) / sx, k = t % sz, j = (t - k) / sz;
+      let best = -1, bd = w.navDist[node];
+      for (let dj = -1; dj <= 1; dj++) {
+        const nj = j + dj;
+        if (nj < 2 || nj > w.H - 2) continue;
+        for (let dk = -1; dk <= 1; dk++) {
+          const nk = k + dk;
+          if (nk < 2 || nk > w.D - 2) continue;
+          for (let di = -1; di <= 1; di++) {
+            if (di === 0 && dk === 0 && dj === 0) continue;
+            const ni = i + di;
+            if (ni < 2 || ni > w.W - 2) continue;
+            const nb = ni + sx * (nk + sz * nj);
+            if (w.navDist[nb] < bd) { bd = w.navDist[nb]; best = nb; }
+          }
+        }
+      }
+      return best;
+    };
+    while (cur >= 0 && w.navDist[cur] > 2 && guard++ < 280) {
+      const nx = stepNext(cur);
       if (nx < 0 || nx === cur) break;
       cur = nx;
-      if (guard % 7 === 0) {
+      if (guard % 6 === 0) {
         w.nodePos(cur, _np);
-        const gy = w.groundBelow(_np.x, _np.y + 0.8, _np.z, 4);
+        const gy = w.groundBelow(_np.x, _np.y + 1.0, _np.z, 4);
         pts.push({ x: _np.x, y: gy === null ? _np.y : gy, z: _np.z });
       }
     }
@@ -1180,6 +1211,7 @@ export class Mission {
     this.podRing.rotation.x = -Math.PI / 2;
     this.podRing.position.set(this.pod.x, this.pod.y + 0.14, this.pod.z);
     G.scene.add(this.podRing);
+    return pathMeters;
   }
 
   clearBeacons() {
@@ -1199,38 +1231,59 @@ export class Mission {
 
   callExtraction() {
     const G = this.G;
-    // 安全校验：若原空降点地面已被 C4 炸穿或断开，自动校验/重选可达撤离点，杜绝撤离死局
-    G.world.flushNavDirty();
-    const curPodNode = G.world.findNode(this.pod.x, this.pod.y + 1.0, this.pod.z, 4, 4);
-    if (curPodNode < 0) {
-      const p = G.player.pos;
-      let bestRoom = null, bestD = -1;
+    const w = G.world;
+    const p = G.player.pos;
+    // 智能撤离选点与实际步行路程动态校准：
+    // 1) 若原空降点被炸毁、距玩家太近(<36m，如定点采集坑底或蛋狩中枢)或偏离黄金冲刺区间，自动择优挑选可达撤离厅；
+    // 2) 依据实际步行流场距离 pathMeters 精准计算倒计时，保证既紧迫刺激又 100% 公平可逃出！
+    w.flushNavDirty();
+    // 使用 treatDirtAsOpen 双向步流准确评估每个洞厅的真实可步行撤离距离（即使中途有未挖压实土也可 2 秒凿穿！）
+    w.computeWalkableBFS(p.x, p.y + 0.8, p.z, { maxSteps: 440, treatDirtAsOpen: true });
+    const len = clamp(this.cfg.length || 2, 1, 3);
+    const targetSprint = [58, 78, 98][len - 1];
+    const curPodNode = w.findNode(this.pod.x, this.pod.y + 1.0, this.pod.z, 4, 4);
+    const curPodWalk = curPodNode >= 0 && w.navDist[curPodNode] !== 32767 ? w.navDist[curPodNode] : -1;
+    const needRepick = curPodWalk < 0 || curPodWalk < 38 || this.type === 'aquarq';
+    if (needRepick && G.gen && G.gen.rooms) {
+      let bestRoom = null, bestErr = 1e9;
       for (const r of G.gen.rooms) {
-        const nd = G.world.findNode(r.x, r.floor + 1.0, r.z, 5, 4);
-        if (nd < 0) continue;
-        const dd = Math.hypot(r.x - p.x, r.z - p.z);
-        if (dd > bestD) { bestD = dd; bestRoom = r; }
+        if (this.type === 'aquarq' && r.role === 'start') continue;
+        const nd = w.findNode(r.x, r.floor + 1.0, r.z, 5, 4);
+        if (nd < 0 || w.navDist[nd] === 32767) continue;
+        const wd = w.navDist[nd];
+        if (wd < 32) continue;
+        const err = Math.abs(wd - targetSprint) + (r.role === 'pocket' ? 18 : 0);
+        if (err < bestErr) { bestErr = err; bestRoom = r; }
       }
       if (bestRoom) {
-        const gy = G.world.groundBelow(bestRoom.x, bestRoom.floor + 3, bestRoom.z, 6);
+        const gy = w.groundBelow(bestRoom.x, bestRoom.floor + 3.2, bestRoom.z, 6);
         this.pod.x = bestRoom.x;
         this.pod.y = gy !== null ? gy : bestRoom.floor;
         this.pod.z = bestRoom.z;
+        this.podYaw = Math.atan2(p.x - this.pod.x, p.z - this.pod.z);
+        this.podMesh.rotation.y = this.podYaw;
         this.podMesh.position.set(this.pod.x, this.pod.y + 36, this.pod.z);
         this.podSrc.x = this.pod.x; this.podSrc.y = this.pod.y + 3.6; this.podSrc.z = this.pod.z;
+        // 在新撤离点上方钻出真实撤离竖井，保证视觉连贯
+        for (let hy = this.pod.y + 5; hy < Math.min(w.H - 5, this.pod.y + 26); hy += 3.2) {
+          w.digSphere(this.pod.x, hy, this.pod.z, 2.5, 4);
+        }
       }
     }
     this.state = 'extract';
-    this.countdown = 75 + 20 * this.cfg.length;
-    this.radio('extraction');
-    G.audio.play('alarm');
-    G.audio.play('podDrill', { vol: 1 });
-    G.hud.banner('撤离舱呼叫成功', '顺着绿色导航信标返回撤离点');
-    G.director.setContinuous(true);
     this.podMesh.position.y = this.pod.y + 36;
     this.podMesh.visible = true;
     this.podDesc = 0;
-    this.buildExtractTrail();
+    const pathMeters = this.buildExtractTrail();
+    const walkDist = Math.max(pathMeters || 0, Math.hypot(p.x - this.pod.x, p.z - this.pod.z));
+    this.extractStartDist = Math.round(walkDist);
+    // 动态路程倒计时：以实战边打边跑速度 2.2m/s + 30s 缓冲 + 长度微调，锁定 58~145s 黄金张力窗口
+    this.countdown = clamp(Math.round(walkDist / 2.2 + 30 + 6 * len), 58, 145);
+    this.radio('extraction');
+    G.audio.play('alarm');
+    G.audio.play('podDrill', { vol: 1 });
+    G.hud.banner('撤离舱呼叫成功', `距撤离点约 ${this.extractStartDist} 米 · 顺着绿色信标全速突围`);
+    G.director.setContinuous(true);
     this.updateObjectives();
     if (G.coop && G.coop.connected && G.coop.room) G.coop.sendEvent('extract', {});
   }
@@ -1371,6 +1424,14 @@ export class Mission {
         credits += fb;
         lines.push([`${this.secondaryDef.name}奖金`, fb, this.secondaryDef.color]);
       }
+      const targetMin = this.spec.targetMin || [6, 9];
+      const fastSec = ((targetMin[0] + targetMin[1]) * 0.5) * 60;
+      const parSec = targetMin[1] * 60;
+      if (time <= parSec) {
+        const pb = Math.round(bonus * (time <= fastSec ? 0.16 : 0.08));
+        credits += pb;
+        lines.push([time <= fastSec ? '速通效率奖金（S 级节奏）' : '准时达标奖金（A 级节奏）', pb, '#7ab843']);
+      }
       if (mut && mut.bonus > 0) {
         const mb = Math.round(credits * mut.bonus);
         credits += mb;
@@ -1380,12 +1441,19 @@ export class Mission {
       credits += Math.floor(banked.gold * 0.5);
       for (const k of ['croppa', 'enor', 'jadiz', 'magnite']) if (banked[k]) minerals[k] = Math.floor(banked[k] * 0.5);
     }
+    const targetMin = this.spec.targetMin || [6, 9];
+    const fastSec = ((targetMin[0] + targetMin[1]) * 0.5) * 60;
+    const parSec = targetMin[1] * 60;
+    const paceGrade = !success ? '—' : time <= fastSec ? 'S' : time <= parSec ? 'A' : time <= parSec * 1.35 ? 'B' : 'C';
     const xpBase = success ? (340 + 140 * this.cfg.length) * hz.xp : (90 + 30 * this.cfg.length) * hz.xp * 0.5;
     const xpMult = (1 + (mut?.bonus || 0)) * (mut?.xpMul || 1);
     const xp = Math.round((xpBase + G.stats.kills * 2.5 + G.stats.mined * 0.45 + (success ? this.fossils * 30 : 0)) * xpMult);
     return {
       success, reason: this.failReason, credits, minerals, lines, xp,
-      kills: G.stats.kills, mined: G.stats.mined, time,
+      kills: G.stats.kills, mined: G.stats.mined, time, targetMin, paceGrade,
+      swarmsCleared: G.director?.swarms || 0,
+      roomsVisited: G.director?.visitedRooms?.size || 1,
+      roomsTotal: G.gen?.rooms?.length || 1,
       fossils: this.fossils, fossilTotal: this.fossilTotal, secondaryName: this.secondaryDef.name,
       hazard: hz, length: this.cfg.length, type: this.type, biome: this.cfg.biome, cls: G.player.clsId,
       mutator: mut,

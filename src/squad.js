@@ -90,11 +90,11 @@ export class SquadSystem {
     group.add(body, legL, legR, armR, supportArm, relaxedArm, saluteArm);
     G.scene.add(group);
 
-    // 围绕出生点扇形站位
+    // 围绕出生点后侧扇形站位（绝不挡住玩家出舱第一眼黄金视线！）
     const sp = G.player.pos;
-    const ang = (slotIdx - 1) * 1.15 + 0.5;
-    let sx = sp.x + Math.cos(ang) * 2.6;
-    let sz = sp.z + Math.sin(ang) * 2.6;
+    const rearAng = (G.player.yaw || 0) + (slotIdx - 1) * 0.85;
+    let sx = sp.x + Math.sin(rearAng) * 2.8;
+    let sz = sp.z + Math.cos(rearAng) * 2.8;
     const gy = G.world.groundBelow(sx, sp.y + 3, sz, 7);
     const sy = gy !== null ? gy : sp.y;
     group.position.set(sx, sy, sz);
@@ -147,8 +147,9 @@ export class SquadSystem {
       walkPhase: slotIdx * 1.7,
       saluteT: 0,
       roleText: '就绪',
-      // AI 冷却
+      // AI 冷却与拟真点射换弹节奏
       fireCd: 0.4 + slotIdx * 0.2,
+      burstLeft: 6,
       utilCd: 4 + slotIdx * 2,
       mineCd: 0,
       order: null,
@@ -408,13 +409,13 @@ export class SquadSystem {
         continue;
       }
 
-      // 受到附近敌虫碰撞伤害（适度抗压，避免秒躺但有真实救人需求）
+      // 受到附近敌虫碰撞伤害（随危险等级真实缩放：低危稳健护航，HAZ 4-5 同样会被虫群压倒，触发真实救人协作！）
       if (G.mission.state !== 'dropping' && !G.mission.invuln) {
         for (const e of G.enemies.list) {
           if (e.dead || e.state !== 'chase') continue;
           const dd = Math.hypot(e.pos.x - m.pos.x, e.pos.z - m.pos.z);
           if (dd < 1.35 && Math.abs(e.pos.y - m.pos.y) < 1.8) {
-            this.damageMember(m, e.def.dmg * 0.42);
+            this.damageMember(m, e.def.dmg * 0.44 * (e.dmgMul || 1));
             break;
           }
         }
@@ -482,7 +483,7 @@ export class SquadSystem {
       }
 
       // 2. 撤离阶段全速奔赴撤离舱
-      if (G.mission.state === 'extract') {
+      if (G.mission.state === 'extract' || G.mission.state === 'pod') {
         const pod = G.mission.pod;
         const dp = Math.hypot(pod.x - m.pos.x, pod.z - m.pos.z);
         m.inPod = dp < 4.5 && Math.abs(pod.y - m.pos.y) < 4;
@@ -572,9 +573,9 @@ export class SquadSystem {
 
       // 5. 自动索敌开火 + 跟随小队阵型
       const engaged = this._botShootNearest(m, m.clsId === 'scout' ? 28 : 22, dt);
-      const formAng = p.yaw + (m.slotIdx - 1) * 1.1 + Math.PI * 0.75;
-      const fx = p.pos.x + Math.sin(formAng) * 4.4;
-      const fz = p.pos.z + Math.cos(formAng) * 4.4;
+      const formAng = p.yaw + (m.slotIdx - 1) * 0.95;
+      const fx = p.pos.x + Math.sin(formAng) * 4.2;
+      const fz = p.pos.z + Math.cos(formAng) * 4.2;
       const distP = Math.hypot(fx - m.pos.x, p.pos.y - m.pos.y, fz - m.pos.z);
 
       let moveSp = 0;
@@ -744,33 +745,41 @@ export class SquadSystem {
       const mx = m.pos.x - Math.sin(m.yaw) * 0.65;
       const my = m.pos.y + 0.92;
       const mz = m.pos.z - Math.cos(m.yaw) * 0.65;
-      const rMul = rescue ? 1.8 : 1;
+      const rMul = rescue ? 2.6 : 1;
+      // 拟真点射与换弹停顿：让 AI 队友提供可靠掩护火力（单人 ~26-34 DPS，三人合计约玩家 0.85x），绝不抢光玩家风头！
+      if (!rescue) {
+        m.burstLeft = (m.burstLeft ?? 6) - 1;
+      }
 
       if (m.clsId === 'driller' && dist < 11 && !rescue) {
-        m.fireCd = 0.16;
+        m.fireCd = 0.24;
         const dx = ex / dist, dy = ey / dist, dz = ez / dist;
         G.fx.cone(mx, my, mz, dx, dy, dz, 7, 0xff7e24, { speed: 12, spread: 0.24, life: 0.34, size: 0.28, grow: 2.2, grav: -1.4, drag: 1.6, additive: true });
         G.fx.cone(mx, my, mz, dx, dy, dz, 3, 0xfff0a0, { speed: 13, spread: 0.14, life: 0.22, size: 0.16, grow: 1.4, grav: -1.2, drag: 1.4, additive: true });
         G.fx.flash(mx, my, mz, 0xff8a2a, 3.2, 8, 0.12);
-        G.audio.play('flameTick', { pos: m.pos, vol: 0.26 });
-        e.damage(7.5, { type: 'fire', x: e.pos.x, y: ty, z: e.pos.z });
-        e.burn = Math.max(e.burn, 2.2);
-        e.burnDps = Math.max(e.burnDps, 12);
+        G.audio.play('flameTick', { pos: m.pos, vol: 0.24 });
+        e.damage(5.0, { type: 'fire', x: e.pos.x, y: ty, z: e.pos.z });
+        e.burn = Math.max(e.burn, 1.8);
+        e.burnDps = Math.max(e.burnDps, 8);
       } else if (m.clsId === 'gunner') {
-        m.fireCd = 0.13;
+        m.fireCd = rescue ? 0.13 : 0.20;
         G.fx.tracer(mx, my, mz, e.pos.x, ty, e.pos.z, 0xffe066, 0.036, 0.07);
-        e.damage(9.5 * rMul, { type: 'bullet', weak: rescue, x: e.pos.x, y: ty, z: e.pos.z });
-        G.audio.play('minigun', { pos: m.pos, vol: 0.22, pitch: 1.08 });
+        e.damage(6.8 * rMul, { type: 'bullet', weak: rescue, x: e.pos.x, y: ty, z: e.pos.z });
+        G.audio.play('minigun', { pos: m.pos, vol: 0.20, pitch: 1.08 });
       } else if (m.clsId === 'engineer') {
-        m.fireCd = 0.55;
+        m.fireCd = rescue ? 0.38 : 0.72;
         G.fx.tracer(mx, my, mz, e.pos.x, ty, e.pos.z, 0xffaa55, 0.045, 0.09);
-        e.damage(22 * rMul, { type: 'bullet', weak: rescue, x: e.pos.x, y: ty, z: e.pos.z });
-        G.audio.play('shotgun', { pos: m.pos, vol: 0.25, pitch: 1.1 });
+        e.damage(18 * rMul, { type: 'bullet', weak: rescue, x: e.pos.x, y: ty, z: e.pos.z });
+        G.audio.play('shotgun', { pos: m.pos, vol: 0.22, pitch: 1.1 });
       } else {
-        m.fireCd = 0.26;
+        m.fireCd = rescue ? 0.20 : 0.38;
         G.fx.tracer(mx, my, mz, e.pos.x, ty, e.pos.z, 0x8ef2ff, 0.032, 0.08);
-        e.damage(15 * rMul, { type: 'bullet', weak: rescue, x: e.pos.x, y: ty, z: e.pos.z });
-        G.audio.play('rifle', { pos: m.pos, vol: 0.22, pitch: 1.05 });
+        e.damage(11 * rMul, { type: 'bullet', weak: rescue, x: e.pos.x, y: ty, z: e.pos.z });
+        G.audio.play('rifle', { pos: m.pos, vol: 0.20, pitch: 1.05 });
+      }
+      if (!rescue && m.burstLeft <= 0) {
+        m.burstLeft = m.clsId === 'gunner' ? 10 : m.clsId === 'engineer' ? 4 : 6;
+        m.fireCd += 1.05 + Math.random() * 0.45;
       }
       G.fx.burst(e.pos.x, ty, e.pos.z, 3, e.ichor, { speed: 3, life: 0.26, size: 0.16, grav: 6 });
     }

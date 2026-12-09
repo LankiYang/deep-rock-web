@@ -30,6 +30,8 @@ export class HUD {
       <div class="dmgnums"></div>
       <div class="hud-tl">
         <div class="obj-head"><span class="obj-title">任务目标</span><span class="obj-tags"></span></div>
+        <div class="mission-clock"><span class="mc-time">00:00</span><span class="mc-par"></span><span class="mc-hz"></span></div>
+        <div class="pace-strip explore"><i class="pace-dot"></i><b class="pace-lab">探索推进</b><span class="pace-det"></span><span class="pace-bar"><u></u></span></div>
         <div class="obj-list"></div>
         <div class="res"></div>
       </div>
@@ -114,6 +116,8 @@ export class HUD {
     const q = (s) => this.root.querySelector(s);
     this.e = {
       obj: q('.obj-list'), objTags: q('.obj-tags'), res: q('.res'),
+      mcTime: q('.mc-time'), mcPar: q('.mc-par'), mcHz: q('.mc-hz'),
+      pace: q('.pace-strip'), paceLab: q('.pace-lab'), paceDet: q('.pace-det'), paceBar: q('.pace-bar'), paceFill: q('.pace-bar u'),
       strip: q('.compass-strip'), depth: q('.depth'),
       radar: q('.radar'), radarCv: q('.radar-cv'), radarMode: q('.radar-mode'),
       boss: q('.boss'), bossName: q('.boss-name'), bossPhase: q('.boss-phase'),
@@ -801,6 +805,31 @@ export class HUD {
       if (d.t <= 0) { d.node.remove(); this.dirs.splice(i, 1); }
     }
 
+    // 任务计时与节奏状态条（计时器 + 目标时长 + 四阶段虫潮/休整遥测）
+    const secTotal = Math.max(0, Math.floor(G.time || 0));
+    const clockStr = `${String(Math.floor(secTotal / 60)).padStart(2, '0')}:${String(secTotal % 60).padStart(2, '0')}`;
+    this.set('mcTime', e.mcTime, clockStr);
+    const tMin = m.spec?.targetMin || [6, 9];
+    this.set('mcPar', e.mcPar, `目标 ${tMin[0]}-${tMin[1]}m`);
+    e.mcPar.classList.toggle('over', secTotal > tMin[1] * 60);
+    this.set('mcHz', e.mcHz, `HAZ ${m.hazard?.level || 2} · ${m.spec?.name || '中'}`);
+    if (G.director && G.director.getTelemetry) {
+      const tel = G.director.getTelemetry();
+      const clsStr = `pace-strip ${tel.tone || 'explore'}`;
+      if (this.cache.paceCls !== clsStr) {
+        this.cache.paceCls = clsStr;
+        e.pace.className = clsStr;
+      }
+      this.set('paceLab', e.paceLab, tel.label);
+      this.set('paceDet', e.paceDet, tel.detail);
+      if (tel.progress >= 0) {
+        e.paceBar.style.display = 'block';
+        e.paceFill.style.width = `${Math.round(clamp(tel.progress, 0, 1) * 100)}%`;
+      } else {
+        e.paceBar.style.display = 'none';
+      }
+    }
+
     // 任务词缀 & 啤酒加成小标签
     let tagHtml = '';
     if (m.mutator && m.mutator.id !== 'none') {
@@ -1014,12 +1043,14 @@ export class HUD {
       }
     } else e.boss.classList.remove('on');
 
-    // 撤离倒计时 / 登舱
+    // 撤离倒计时 / 登舱（同步显示距撤离舱实时距离）
     if (m.state === 'extract' || m.state === 'pod') {
       e.countdown.classList.add('on');
       const s = Math.max(0, Math.ceil(m.countdown));
-      this.set('cd', e.countdown, `撤离倒计时 ${String(Math.floor(s / 60)).padStart(2, '0')}:${String(s % 60).padStart(2, '0')}`);
-      e.countdown.classList.toggle('urgent', s <= 10);
+      const podDist = Math.round(Math.hypot(p.pos.x - m.pod.x, p.pos.z - m.pod.z));
+      const timeTxt = `${String(Math.floor(s / 60)).padStart(2, '0')}:${String(s % 60).padStart(2, '0')}`;
+      this.set('cd', e.countdown, m.state === 'pod' && podDist <= 6 ? `撤离倒计时 ${timeTxt} · 立即登舱` : `撤离倒计时 ${timeTxt} · 距舱 ${podDist}m`);
+      e.countdown.classList.toggle('urgent', s <= 15);
     } else e.countdown.classList.remove('on');
     if (m.state === 'pod' && m.boarding > 0) {
       e.board.classList.add('on');

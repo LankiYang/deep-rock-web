@@ -10,9 +10,9 @@ export const WORLD_H = 72;
 export const WORLD_D = 120;
 
 const LEN = {
-  1: { name: '短', morkite: 150, eggs: 4, bosses: 1, aquarqs: 4, veins: 0.90, swarm: 0.82, time: 1.0 },
-  2: { name: '中', morkite: 220, eggs: 6, bosses: 2, aquarqs: 6, veins: 1.10, swarm: 1.0, time: 1.3 },
-  3: { name: '长', morkite: 300, eggs: 8, bosses: 3, aquarqs: 8, veins: 1.30, swarm: 1.2, time: 1.6 },
+  1: { name: '短', morkite: 110, eggs: 3, bosses: 1, aquarqs: 4, secondary: 3, veins: 0.85, swarm: 0.85, time: 1.0, routeScale: 0.72, targetMin: [4, 6], paceLabel: '约 4–6 分钟' },
+  2: { name: '中', morkite: 170, eggs: 5, bosses: 2, aquarqs: 6, secondary: 5, veins: 1.08, swarm: 1.0, time: 1.25, routeScale: 0.88, targetMin: [6, 9], paceLabel: '约 6–9 分钟' },
+  3: { name: '长', morkite: 240, eggs: 7, bosses: 3, aquarqs: 8, secondary: 6, veins: 1.30, swarm: 1.18, time: 1.5, routeScale: 1.0, targetMin: [9, 13], paceLabel: '约 9–13 分钟' },
 };
 export function lengthSpec(len) {
   return LEN[len] || LEN[2];
@@ -291,91 +291,102 @@ export function generateWorld(world, seed, opts = {}) {
   const hasEdge = (a, b) => edges.some((e) => (e[0] === a && e[1] === b) || (e[0] === b && e[1] === a));
   const dist3 = (a, b) => Math.hypot(a.x - b.x, (a.y - b.y) * 1.4, a.z - b.z);
 
+  const len = clamp(opts.length || 2, 1, 3);
+  const rs = spec.routeScale || 0.88;
+
   if (mission === 'mining') {
     // 采矿远征：高位着陆室 → 章节式深潜主脉 → 侧支矿厅/露台/宝藏窟 → 终末大教堂宝库 + 撤离回环
-    const spineCount = opts.rooms ? Math.max(5, Math.min(8, Math.round(opts.rooms * 0.6))) : (5 + (opts.length || 2));
+    // 按 短/中/长 严格控制主脉厅数(4/5/6)与盘山半径，彻底杜绝短图比中图更长的倒挂问题！
+    const spineCount = opts.rooms ? Math.max(4, Math.min(8, Math.round(opts.rooms * 0.6))) : (3 + len);
     const ang0 = rng.range(0, Math.PI * 2);
     const dir = rng.chance(0.5) ? 1 : -1;
     const cx0 = W * 0.5, cz0 = D * 0.5;
-    const yStart = 53;
-    const yDrop = clamp(32 * comp.vertMul, 22, 36);
+    const yStart = len === 1 ? 49 : 53;
+    const yDrop = clamp((17 + 6 * len) * comp.vertMul, 15, 36);
+    const arcSpan = Math.PI * (1.28 + 0.36 * len);
     for (let s = 0; s < spineCount; s++) {
       const t = s / Math.max(1, spineCount - 1);
-      const ang = ang0 + dir * (t * Math.PI * 2.12 + rng.range(-0.16, 0.16));
-      const rad = s === 0 ? rng.range(27, 36) : s === spineCount - 1 ? rng.range(10, 20) : rng.range(24, 38);
-      const rx = s === spineCount - 1 ? rng.range(13.2, 14.8) : s === 0 ? rng.range(10.0, 11.4) : rng.range(8.8, 12.0);
-      const rz = s === spineCount - 1 ? rng.range(13.2, 14.8) : s === 0 ? rng.range(10.0, 11.4) : rng.range(8.8, 12.0);
-      const ry = s === spineCount - 1 ? rng.range(9.2, 10.6) : s === 0 ? rng.range(6.6, 7.6) : rng.range(6.2, 8.6);
-      const y = yStart - t * yDrop + rng.range(-2.0, 2.0);
+      const ang = ang0 + dir * (t * arcSpan + rng.range(-0.14, 0.14));
+      const rad = (s === 0 ? rng.range(24, 32) : s === spineCount - 1 ? rng.range(10, 18) : rng.range(22, 34)) * rs;
+      const rx = s === spineCount - 1 ? rng.range(12.6, 14.4) : s === 0 ? rng.range(9.8, 11.2) : rng.range(8.4, 11.4);
+      const rz = s === spineCount - 1 ? rng.range(12.6, 14.4) : s === 0 ? rng.range(9.8, 11.2) : rng.range(8.4, 11.4);
+      const ry = s === spineCount - 1 ? rng.range(8.8, 10.4) : s === 0 ? rng.range(6.4, 7.5) : rng.range(6.0, 8.4);
+      const y = yStart - t * yDrop + rng.range(-1.8, 1.8);
       const role = s === 0 ? 'start' : s === spineCount - 1 ? 'vault' : 'spine';
       pushRoom(cx0 + Math.cos(ang) * rad, y, cz0 + Math.sin(ang) * rad, rx, ry, rz, role);
       if (s > 0) edges.push([s - 1, s, 'main']);
     }
     // 撤离回环：让终末宝库（或倒数第二主厅）与中前段形成一条非原路返回通道，避免无聊跑马拉松
     const vaultIdx = spineCount - 1;
-    const backTarget = Math.min(2, Math.max(1, Math.floor(spineCount * 0.35)));
+    const backTarget = Math.min(2, Math.max(1, Math.floor(spineCount * 0.34)));
     if (vaultIdx - backTarget >= 2) {
       edges.push([vaultIdx, backTarget, 'loop']);
     }
 
-    // 侧翼高台与矿脉支洞
-    const sideTarget = 2 + (opts.length || 2) + comp.sideAdd;
+    // 侧翼高台与矿脉支洞（短图 1~2 侧洞紧凑干练，长图 3~5 侧洞层次丰富）
+    const sideTarget = len + Math.min(comp.sideAdd, len === 1 ? 1 : 2);
     let tries = 0;
     while (rooms.length < spineCount + sideTarget && tries++ < 340) {
       const parentIdx = rng.int(1, spineCount - 1);
       const pr = rooms[parentIdx];
       const ang = rng.range(0, Math.PI * 2);
-      const dist = rng.range(19, 30);
-      const rx = rng.range(7.0, 10.0), rz = rng.range(7.0, 10.0), ry = rng.range(5.2, 7.6);
+      const dist = rng.range(17, 26) * (0.84 + 0.16 * rs);
+      const rx = rng.range(6.8, 9.6), rz = rng.range(6.8, 9.6), ry = rng.range(5.2, 7.4);
       const nx = clamp(pr.x + Math.cos(ang) * dist, 15 + rx * 0.5, W - 15 - rx * 0.5);
       const nz = clamp(pr.z + Math.sin(ang) * dist, 15 + rz * 0.5, D - 15 - rz * 0.5);
-      const ny = clamp(pr.y + rng.range(-7.5, 8.5) * comp.vertMul, 14 + ry * 0.5, H - 14 - ry * 0.5);
+      const ny = clamp(pr.y + rng.range(-6.5, 7.5) * comp.vertMul, 14 + ry * 0.5, H - 14 - ry * 0.5);
       if (overlaps(nx, ny, nz, rx, rz, 2.5)) continue;
-      const nr = pushRoom(nx, ny, nz, rx, ry, rz, ny > pr.y + 3.8 ? 'balcony' : 'alcove');
+      const nr = pushRoom(nx, ny, nz, rx, ry, rz, ny > pr.y + 3.6 ? 'balcony' : 'alcove');
       edges.push([parentIdx, nr.id, 'branch']);
       if (Math.abs(nr.y - pr.y) >= 6.0 && Math.hypot(nr.x - pr.x, nr.z - pr.z) < 26) {
         chasmPairs.push([parentIdx, nr.id]);
       }
     }
   } else if (mission === 'aquarq') {
-    // 定点采集：中央巨型多层环廊露天坑 + 上下双层辐射晶核洞龛与观景台
-    const pit = pushRoom(W * 0.5, 34.5, D * 0.5, 17.5, 13.0, 17.5, 'start');
+    // 定点采集：中央巨型多层环廊露天坑 + 精准匹配目标数的辐射晶核洞龛（4 / 6 / 8 个）
+    const pitR = len === 1 ? 15.6 : 17.2;
+    const pit = pushRoom(W * 0.5, 34.5, D * 0.5, pitR, 12.6, pitR, 'start');
     pit.floor = 23.0;
-    const spokes = 5 + (opts.length || 2) + Math.min(1, comp.sideAdd);
+    const spokes = 2 + len * 2;
     const baseAng = rng.range(0, Math.PI * 2);
     for (let s = 0; s < spokes; s++) {
-      const ang = baseAng + (s / spokes) * Math.PI * 2 + rng.range(-0.15, 0.15);
+      const ang = baseAng + (s / spokes) * Math.PI * 2 + rng.range(-0.14, 0.14);
       const upper = s % 2 === 1;
-      const dist = rng.range(28, 39);
-      const rx = rng.range(7.8, 11.2), rz = rng.range(7.8, 11.2), ry = rng.range(5.5, 7.8);
-      const y = upper ? rng.range(41, 49 + (comp.level - 1) * 1.8) : rng.range(23, 30);
+      const dist = rng.range(22, 33) * (0.82 + 0.18 * rs);
+      const rx = rng.range(7.4, 10.6), rz = rng.range(7.4, 10.6), ry = rng.range(5.4, 7.6);
+      const y = upper ? rng.range(39, 46 + (comp.level - 1) * 1.6) : rng.range(23, 29);
       const r = pushRoom(W * 0.5 + Math.cos(ang) * dist, y, D * 0.5 + Math.sin(ang) * dist, rx, ry, rz, upper ? 'balcony' : 'alcove');
       edges.push([0, r.id, upper ? 'rim' : 'main']);
       if (upper) chasmPairs.push([0, r.id]);
     }
+    // 精选 2~4 条外环捷径，去除冗余面条式隧道绕路
     for (let s = 1; s < rooms.length; s++) {
       const nxt = s === rooms.length - 1 ? 1 : s + 1;
-      if (rng.chance(Math.max(0.5, comp.loopChance + 0.15))) edges.push([s, nxt, 'loop']);
+      if (s % 2 === 1 || rng.chance(comp.loopChance * 0.35)) edges.push([s, nxt, 'loop']);
     }
   } else if (mission === 'elimination') {
-    // 歼灭行动：高位空降厅 → 立体中枢 → 环形石柱无畏竞技场(压实土门控隔离) + 补给支洞
-    pushRoom(W * 0.5 + rng.range(-16, 16), 53, D * 0.22, 10.4, 6.8, 10.4, 'start');
-    pushRoom(W * 0.5 + rng.range(-7, 7), 39, D * 0.5, 12.6, 8.8, 12.6, 'hub');
+    // 歼灭行动：高位空降厅 → 立体中枢 → 环形石柱无畏竞技场(压实土门控隔离) + 精准补给支洞
+    const startZ = D * (0.5 - 0.24 * rs);
+    pushRoom(W * 0.5 + rng.range(-12, 12) * rs, len === 1 ? 49 : 53, startZ, 10.2, 6.8, 10.2, 'start');
+    pushRoom(W * 0.5 + rng.range(-6, 6), 38, D * 0.5, 12.2, 8.6, 12.2, 'hub');
     edges.push([0, 1, 'main']);
     const bossN = spec.bosses;
     const baseAng = rng.range(0, Math.PI * 2);
     for (let q = 0; q < bossN; q++) {
       const ang = baseAng + (q / Math.max(1, bossN)) * Math.PI * 1.45 + 0.35;
-      const dist = rng.range(31, 39);
-      const y = rng.range(23, 33);
-      const arena = pushRoom(W * 0.5 + Math.cos(ang) * dist, y, D * 0.5 + Math.sin(ang) * dist, 15.2, 9.2, 15.2, 'arena');
+      const dist = rng.range(25, 34) * (0.82 + 0.18 * rs);
+      const y = rng.range(24, 33);
+      const arena = pushRoom(W * 0.5 + Math.cos(ang) * dist, y, D * 0.5 + Math.sin(ang) * dist, 14.8, 9.2, 14.8, 'arena');
       edges.push([1, arena.id, 'main']);
     }
-    const supplyN = 3 + comp.sideAdd;
+    const supplyN = len === 1 ? (1 + Math.min(1, comp.sideAdd)) : (2 + comp.sideAdd);
     let tries = 0;
     while (rooms.length < 2 + bossN + supplyN && tries++ < 300) {
-      const rx = rng.range(7.4, 10.2), rz = rng.range(7.4, 10.2), ry = rng.range(5.4, 7.4);
-      const x = rng.range(18, W - 18), z = rng.range(18, D - 18), y = rng.range(22, 50);
+      const rx = rng.range(7.2, 9.8), rz = rng.range(7.2, 9.8), ry = rng.range(5.4, 7.2);
+      const spread = 32 * (0.78 + 0.22 * rs);
+      const x = clamp(W * 0.5 + rng.range(-spread, spread), 18, W - 18);
+      const z = clamp(D * 0.5 + rng.range(-spread, spread), 18, D - 18);
+      const y = rng.range(23, 47);
       if (overlaps(x, y, z, rx, rz, 3.0)) continue;
       const r = pushRoom(x, y, z, rx, ry, rz, 'alcove');
       let best = 1, bd = 1e9;
@@ -385,59 +396,63 @@ export function generateWorld(world, seed, opts = {}) {
       }
       edges.push([best, r.id, 'branch']);
     }
-    // 给多个竞技场或补给洞之间加一条外环回路，撤离更流畅
     if (rooms.length >= 4) {
       const a = 2, b = rooms.length - 1;
       if (a !== b && !hasEdge(a, b)) edges.push([a, b, 'loop']);
     }
   } else {
-    // 虫蛋狩猎：高位着陆室 → 多层中央大洞 → 放射状有机虫巢囊 + 立体双层回廊
-    pushRoom(W * 0.5 + rng.range(-15, 15), 54, D * 0.24, 10.4, 6.8, 10.4, 'start');
-    pushRoom(W * 0.5 + rng.range(-6, 6), 37, D * 0.52, 13.6, 9.8, 13.6, 'hub');
+    // 虫蛋狩猎：高位着陆室 → 中央中枢 → 与虫蛋配额精准匹配的有机虫巢囊（4 / 6 / 8 个，告别大量空洞绕路）
+    const startZ = D * (0.5 - 0.24 * rs);
+    pushRoom(W * 0.5 + rng.range(-12, 12) * rs, len === 1 ? 50 : 54, startZ, 10.2, 6.8, 10.2, 'start');
+    pushRoom(W * 0.5 + rng.range(-5, 5), 37, D * 0.52, 13.0, 9.4, 13.0, 'hub');
     edges.push([0, 1, 'main']);
-    const nests = 6 + (opts.length || 2) + Math.min(1, comp.sideAdd);
+    const nests = 2 + len * 2;
     const baseAng = rng.range(0, Math.PI * 2);
     for (let s = 0; s < nests; s++) {
-      const ang = baseAng + (s / nests) * Math.PI * 2 + rng.range(-0.18, 0.18);
+      const ang = baseAng + (s / nests) * Math.PI * 2 + rng.range(-0.16, 0.16);
       const high = s % 3 === 0;
-      const dist = rng.range(26, 39);
-      const rx = rng.range(8.2, 11.4), rz = rng.range(8.2, 11.4), ry = rng.range(5.6, 8.2);
-      const y = high ? rng.range(43, 51) : rng.range(21, 32);
+      const dist = rng.range(22, 34) * (0.80 + 0.20 * rs);
+      const rx = rng.range(7.8, 10.8), rz = rng.range(7.8, 10.8), ry = rng.range(5.6, 8.0);
+      const y = high ? rng.range(41, 49) : rng.range(22, 32);
       const r = pushRoom(W * 0.5 + Math.cos(ang) * dist, y, D * 0.5 + Math.sin(ang) * dist, rx, ry, rz, high ? 'balcony' : 'nest');
       edges.push([1, r.id, 'main']);
       if (high) chasmPairs.push([1, r.id]);
     }
     for (let s = 2; s < rooms.length; s++) {
       const nxt = s === rooms.length - 1 ? 2 : s + 1;
-      if (rng.chance(Math.max(0.42, comp.loopChance))) edges.push([s, nxt, 'loop']);
+      if (s % 2 === 0 || rng.chance(comp.loopChance * 0.32)) edges.push([s, nxt, 'loop']);
     }
   }
 
-  // 风险-回报侧翼「隐秘宝藏窟（Treasure Pocket）」：每局稳定挂接 1~2 个高回报支洞
+  // 风险-回报侧翼「隐秘宝藏窟（Treasure Pocket）」：短图 1 个、中长图按复杂度 1~2 个
+  const wantPockets = len === 1 ? 1 : comp.pocketCount;
   const pocketParents = rooms.filter((r) => r.id > 0 && r.role !== 'arena');
   let pocketAdded = 0;
   let pocketTries = 0;
-  while (pocketAdded < comp.pocketCount && pocketParents.length && pocketTries++ < 220) {
+  while (pocketAdded < wantPockets && pocketParents.length && pocketTries++ < 220) {
     const pr = rng.pick(pocketParents);
     const ang = rng.range(0, Math.PI * 2);
-    const dist = rng.range(16, 25);
-    const rx = rng.range(6.3, 7.6), rz = rng.range(6.3, 7.6), ry = rng.range(6.2, 7.8);
+    const dist = rng.range(15, 22);
+    const rx = rng.range(6.2, 7.4), rz = rng.range(6.2, 7.4), ry = rng.range(6.0, 7.6);
     const nx = clamp(pr.x + Math.cos(ang) * dist, 15 + rx * 0.6, W - 15 - rx * 0.6);
     const nz = clamp(pr.z + Math.sin(ang) * dist, 15 + rz * 0.6, D - 15 - rz * 0.6);
-    const ny = clamp(pr.y + rng.range(-4.5, 4.5), 14 + ry * 0.5, H - 14 - ry * 0.5);
+    const ny = clamp(pr.y + rng.range(-4.0, 4.0), 14 + ry * 0.5, H - 14 - ry * 0.5);
     if (overlaps(nx, ny, nz, rx, rz, 2.0)) continue;
     const pk = pushRoom(nx, ny, nz, rx, ry, rz, 'pocket');
     edges.push([pr.id, pk.id, 'branch']);
     pocketAdded++;
   }
 
-  // 额外补 1~2 条环形捷径，增强四人小队分兵与撤离回环体验
-  for (let a = 1; a < rooms.length; a++) {
-    for (let b = a + 2; b < rooms.length; b++) {
+  // 额外补最多 2 条环形捷径（保持洞穴路网精炼可读，避免隧道过多导致迷路）
+  let extraLoops = 0;
+  const maxExtraLoops = len === 1 ? 1 : 2;
+  for (let a = 1; a < rooms.length && extraLoops < maxExtraLoops; a++) {
+    for (let b = a + 2; b < rooms.length && extraLoops < maxExtraLoops; b++) {
       if (hasEdge(a, b)) continue;
       if (rooms[a].role === 'pocket' || rooms[b].role === 'pocket') continue;
-      if (dist3(rooms[a], rooms[b]) < 36 && rng.chance(comp.loopChance * 0.55)) {
+      if (dist3(rooms[a], rooms[b]) < 34 && rng.chance(comp.loopChance * 0.45)) {
         edges.push([a, b, 'loop']);
+        extraLoops++;
       }
     }
   }
@@ -1219,14 +1234,16 @@ export function generateWorld(world, seed, opts = {}) {
 
   let gateTargets = [];
   if (mission === 'mining') {
-    // 采矿模式：严格卡在主脉(main)的章节颈部（进入第2、第3厅与终末大教堂宝库）
+    // 采矿模式：严格卡在主脉(main)的章节颈部（短图 2 道气闸流畅推进，中长图 3 道气闸清晰分幕）
     const mainTunnels = tunnels
       .filter((t) => t.kind === 'main')
       .sort((u, v) => Math.max(rooms[u.a].depth, rooms[u.b].depth) - Math.max(rooms[v.a].depth, rooms[v.b].depth));
     if (mainTunnels.length >= 4) {
       gateTargets = [mainTunnels[0], mainTunnels[Math.floor(mainTunnels.length * 0.5)], mainTunnels[mainTunnels.length - 1]];
+    } else if (mainTunnels.length === 3) {
+      gateTargets = [mainTunnels[0], mainTunnels[2]];
     } else {
-      gateTargets = mainTunnels.slice(0, 3);
+      gateTargets = mainTunnels.slice(0, 2);
     }
   } else if (mission === 'elimination') {
     // 歼灭模式：严格卡在通往每个 Boss 竞技场的入口颈部，建立清晰的高危提示气闸！
@@ -1496,8 +1513,8 @@ export function generateWorld(world, seed, opts = {}) {
 
   let morkiteSum = 0;
   if (mission === 'mining') {
-    // 墨晶递进经济曲线：前段 ~15% -> 中段 ~35% -> 深层与终末大教堂宝库 ~50%
-    const totalMorkVeins = Math.max(14, Math.round(18 * spec.veins));
+    // 墨晶递进经济曲线：前段 ~18% -> 中段 ~36% -> 深层与终末大教堂宝库 ~46%
+    const totalMorkVeins = Math.max(11, Math.round(15 * spec.veins));
     const earlyN = Math.max(1, Math.round(totalMorkVeins * 0.15));
     const midN = Math.max(4, Math.round(totalMorkVeins * 0.35));
     const deepN = Math.max(6, totalMorkVeins - earlyN - midN);
@@ -1714,12 +1731,16 @@ export function generateWorld(world, seed, opts = {}) {
       objectives.push({ type: 'cocoon', x: cx, y: cy, z: cz, room, done: false, id: objectives.length, hp: 1 });
     }
     runRepairPasses(2, true);
+    // 复刻虫茧实体，防止修复通道恰好穿过竞技场中心时误削虫茧核心体素
+    for (const o of objectives) {
+      if (o.type === 'cocoon') world.genAddEllipsoid(o.x, o.y, o.z, 2.4, 3.1, 2.4, MAT.COCOON);
+    }
   }
 
-  // ---------- 副目标（冗余配额 +2，漏找也能完成） ----------
+  // ---------- 副目标（配额与长度对齐 3/5/6，冗余 +2，顺路即可完成） ----------
   const secondaryType = rng.pick(['fossil', 'boolo', 'bloom']);
   const fossils = [];
-  const secondaryGoal = 3 + (opts.length || 2);
+  const secondaryGoal = spec.secondary || (3 + (opts.length || 2));
   const secondarySpawnTarget = secondaryGoal + 2;
   let fGuard = 0;
   while (fossils.length < secondarySpawnTarget && fGuard++ < 140) {

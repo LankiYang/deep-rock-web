@@ -748,10 +748,23 @@ export class Game {
     }
     this.weapons = new WeaponSystem(this, fullCfg.cls, stats, this.save.upgrades);
     this.weapons.refillAll();
+    const squadMode = fullCfg.squadMode || 'squad';
+    let teamScale = { budgetMul: 1.0, largeHpMul: 0.86, bossHpMul: 0.76 };
+    if (squadMode === 'squad') {
+      teamScale = { budgetMul: 1.24, largeHpMul: 1.12, bossHpMul: 1.14 };
+    } else if (squadMode === 'coop' && Array.isArray(fullCfg.roster)) {
+      const humans = Math.max(1, fullCfg.roster.filter((r) => !r.isBot).length);
+      const bots = Math.max(0, fullCfg.roster.filter((r) => r.isBot).length);
+      teamScale = {
+        budgetMul: 1 + 0.24 * (humans - 1) + 0.08 * bots,
+        largeHpMul: 0.86 + 0.14 * humans + 0.04 * bots,
+        bossHpMul: 0.76 + 0.24 * humans + 0.06 * bots,
+      };
+    }
     this.enemies = new EnemySystem(this);
     const hz = HAZARDS[fullCfg.hazard - 1] || HAZARDS[1];
-    this.enemies.setHazard(hz, fullCfg.mutator);
-    this.director = new Director(this, hz, this.gen.spec, fullCfg.mutator);
+    this.enemies.setHazard(hz, fullCfg.mutator, teamScale);
+    this.director = new Director(this, hz, this.gen.spec, fullCfg.mutator, teamScale);
     this.mission = new Mission(this, fullCfg);
     // 生成洞窟穹顶蛰伏的捕食触手（+ 黄金矿潮或终末宝库稀有概率生成黄金巨爆虫！）
     for (const lc of this.gen.leeches || []) {
@@ -762,7 +775,6 @@ export class Game {
       const gy = this.world.groundBelow(vault.x, vault.floor + 3, vault.z, 6);
       if (gy !== null) this.enemies.spawn('gold_detonator', vault.x, gy, vault.z, { state: 'chase' });
     }
-    const squadMode = fullCfg.squadMode || 'squad';
     if (squadMode === 'solo') {
       this.bosco = new Bosco(this, this.save.upgrades);
       this.squad = null;
