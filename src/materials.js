@@ -49,75 +49,75 @@ export const MAT_INFO = [];
 MAT_INFO[MAT.AIR] = { name: '空气', color: [0, 0, 0], glow: 0, hard: 0 };
 MAT_INFO[MAT.ROCK] = { name: '岩层', color: C('#6b6f7a'), glow: 0, hard: 1 };
 MAT_INFO[MAT.BEDROCK] = { name: '基岩', color: C('#181a20'), glow: 0, hard: 99 };
-MAT_INFO[MAT.NITRA] = { name: '硝晶', color: C('#b8161a'), glow: 0.26, hard: 1, res: 'nitra' };
-MAT_INFO[MAT.MORKITE] = { name: '墨晶', color: C('#0c7c88'), glow: 0.32, hard: 1, res: 'morkite' };
-MAT_INFO[MAT.GOLD] = { name: '黄金', color: C('#dfa018'), glow: 0.02, hard: 1, res: 'gold' };
-MAT_INFO[MAT.REDSUGAR] = { name: '红糖晶', color: C('#d91442'), glow: 0.58, hard: 1, res: 'redsugar' };
-MAT_INFO[MAT.CROPPA] = { name: '翠矿', color: C('#1b5e2e'), glow: 0.22, hard: 1, res: 'croppa' };
-MAT_INFO[MAT.ENOR] = { name: '紫珍珠', color: C('#8f3ee6'), glow: 0.44, hard: 1, res: 'enor' };
-MAT_INFO[MAT.JADIZ] = { name: '黄玉', color: C('#4cc428'), glow: 0.38, hard: 1, res: 'jadiz' };
-MAT_INFO[MAT.MAGNITE] = { name: '赤铁', color: C('#34303c'), glow: 0.04, hard: 1, res: 'magnite' };
-MAT_INFO[MAT.BITTER] = { name: '苦晶', color: C('#d82296'), glow: 0.62, hard: 1, res: 'bitter' };
-MAT_INFO[MAT.DIRT] = { name: '压实土', color: C('#8c6340'), glow: 0, hard: 2 };
-MAT_INFO[MAT.ORGANIC] = { name: '有机质', color: C('#b83c6b'), glow: 0.34, hard: 1 };
+MAT_INFO[MAT.NITRA] = { name: '硝晶', color: C('#c81c0c'), glow: 0.16, hard: 1, res: 'nitra' };
+MAT_INFO[MAT.MORKITE] = { name: '墨晶', color: C('#0a4e52'), glow: 0.18, hard: 1, res: 'morkite' };
+MAT_INFO[MAT.GOLD] = { name: '黄金', color: C('#d48c10'), glow: 0.0, hard: 1, res: 'gold' };
+MAT_INFO[MAT.REDSUGAR] = { name: '红糖晶', color: C('#e0220c'), glow: 0.68, hard: 1, res: 'redsugar' };
+MAT_INFO[MAT.CROPPA] = { name: '翠矿', color: C('#3ca83c'), glow: 0.14, hard: 1, res: 'croppa' };
+MAT_INFO[MAT.ENOR] = { name: '紫珍珠', color: C('#7a7886'), glow: 0.10, hard: 1, res: 'enor' };
+MAT_INFO[MAT.JADIZ] = { name: '黄玉', color: C('#4a7228'), glow: 0.24, hard: 1, res: 'jadiz' };
+MAT_INFO[MAT.MAGNITE] = { name: '赤铁', color: C('#3b180c'), glow: 0.02, hard: 1, res: 'magnite' };
+MAT_INFO[MAT.BITTER] = { name: '苦晶', color: C('#7a2868'), glow: 0.30, hard: 1, res: 'bitter' };
+MAT_INFO[MAT.DIRT] = { name: '压实土', color: C('#6e5130'), glow: 0, hard: 2 };
+MAT_INFO[MAT.ORGANIC] = { name: '有机质', color: C('#6b1f2c'), glow: 0.12, hard: 1 };
 MAT_INFO[MAT.EGG] = { name: '异虫卵', color: C('#ffe047'), glow: 1.4, hard: 1 };
 MAT_INFO[MAT.COCOON] = { name: '虫茧', color: C('#853ca8'), glow: 0.45, hard: 1 };
-MAT_INFO[MAT.PLATFORM] = { name: '工程平台', color: C('#eab73b'), glow: 0.14, hard: 1 };
+MAT_INFO[MAT.PLATFORM] = { name: '工程平台', color: C('#e59824'), glow: 0.06, hard: 1 };
 MAT_INFO[MAT.HARD] = { name: '致密岩', color: C('#3e424e'), glow: 0, hard: 3 };
 MAT_INFO[MAT.POD] = { name: '空降舱', color: C('#9e7014'), glow: 0, hard: 99 };
-MAT_INFO[MAT.AQUARQ] = { name: '耀晶核', color: C('#36f2ff'), glow: 1.55, hard: 1 };
-MAT_INFO[MAT.AQUARQ_ROCK] = { name: '耀晶脉岩', color: C('#1f86c4'), glow: 0.64, hard: 1 };
-MAT_INFO[MAT.SCORCH] = { name: '焦黑炽岩', color: C('#1c1718'), glow: 0.16, hard: 1 };
+MAT_INFO[MAT.AQUARQ] = { name: '耀晶核', color: C('#28c8ff'), glow: 1.55, hard: 1 };
+MAT_INFO[MAT.AQUARQ_ROCK] = { name: '耀晶脉岩', color: C('#2c4460'), glow: 0.28, hard: 1 };
+MAT_INFO[MAT.SCORCH] = { name: '焦黑炽岩', color: C('#161314'), glow: 0.16, hard: 1 };
 
-// ---------- 群系（还原深岩银河 5 大标志性地貌配色与大气纵深） ----------
+// ---------- 群系（严格对照原版 5 大群系实机色彩、碎面岩质与大气纵深） ----------
 export const BIOMES = {
   crystal: {
     id: 'crystal',
     name: '晶簇洞穴',
-    desc: '深蓝岩层间林立着电光晶簇，冷峻而通透。',
-    rockA: C('#4b5d8f'),
-    rockB: C('#293357'),
-    rockC: C('#7e96cc'),
-    fog: C('#070c22'),
-    fogDensity: 0.017,
-    ambient: 0.46,
-    ambientColor: C('#6277b0'),
+    desc: '深石油青板岩与浅灰尘岩台地间林立着黑曜紫电晶簇。',
+    rockA: C('#23545e'),
+    rockB: C('#133038'),
+    rockC: C('#7b8d8e'),
+    fog: C('#07141a'),
+    fogDensity: 0.016,
+    ambient: 0.48,
+    ambientColor: C('#527c86'),
     deco: 'crystal',
-    decoColorA: C('#63dcff'),
-    decoColorB: C('#b084f5'),
+    decoColorA: C('#4cc8ff'),
+    decoColorB: C('#9658e8'),
     particles: 'dust',
-    particleColor: C('#9ed4f5'),
-    sky: C('#050919'),
+    particleColor: C('#9ed4de'),
+    sky: C('#050e13'),
   },
   fungus: {
     id: 'fungus',
     name: '菌沼',
-    desc: '潮湿苔藓覆盖的幽绿菌沼，发光孢子弥漫。',
-    rockA: C('#4c5c3e'),
-    rockB: C('#2c3824'),
-    rockC: C('#7e915c'),
-    fog: C('#08150c'),
-    fogDensity: 0.023,
-    ambient: 0.44,
-    ambientColor: C('#668c58'),
+    desc: '幽绿苔藓与湿润橄榄褐岩交错的毒沼，藤蔓与孢子漫天。',
+    rockA: C('#365924'),
+    rockB: C('#1c3314'),
+    rockC: C('#748d36'),
+    fog: C('#081809'),
+    fogDensity: 0.022,
+    ambient: 0.46,
+    ambientColor: C('#648e48'),
     deco: 'mushroom',
     decoColorA: C('#68eba8'),
-    decoColorB: C('#edd064'),
+    decoColorB: C('#d8d452'),
     particles: 'spore',
-    particleColor: C('#9ef0b0'),
-    sky: C('#061008'),
+    particleColor: C('#a8f078'),
+    sky: C('#061106'),
   },
   magma: {
     id: 'magma',
     name: '熔火核心',
-    desc: '焦黑玄武岩布满炽热熔岩裂隙，火星四溅。',
-    rockA: C('#4f3532'),
-    rockB: C('#281819'),
-    rockC: C('#824b3d'),
-    fog: C('#1c0803'),
-    fogDensity: 0.021,
-    ambient: 0.56,
-    ambientColor: C('#b0623f'),
+    desc: '炭灰冷峻玄武岩布满炽热火山熔岩裂隙，热浪火星四溅。',
+    rockA: C('#3a3735'),
+    rockB: C('#1a1818'),
+    rockC: C('#625e59'),
+    fog: C('#1e0903'),
+    fogDensity: 0.020,
+    ambient: 0.52,
+    ambientColor: C('#a65c3a'),
     deco: 'magma',
     decoColorA: C('#ff7d2e'),
     decoColorB: C('#f2b652'),
@@ -128,38 +128,38 @@ export const BIOMES = {
   salt: {
     id: 'salt',
     name: '盐坑',
-    desc: '深红陶土沉积峡谷，岩壁嵌满雪白与玫瑰盐晶。',
-    rockA: C('#8a3c31'),
-    rockB: C('#4c1d1b'),
-    rockC: C('#c77d64'),
-    fog: C('#1a0a08'),
+    desc: '深赤红血陶岩壁配雪白盐霜台地，高耸玫瑰红盐晶柱。',
+    rockA: C('#8f241c'),
+    rockB: C('#48110e'),
+    rockC: C('#d8cfc8'),
+    fog: C('#180a08'),
     fogDensity: 0.017,
-    ambient: 0.42,
-    ambientColor: C('#ad6f5c'),
+    ambient: 0.45,
+    ambientColor: C('#ad6658'),
     deco: 'salt',
-    decoColorA: C('#fae6dc'),
-    decoColorB: C('#e08a94'),
+    decoColorA: C('#f6e8e2'),
+    decoColorB: C('#c82a34'),
     particles: 'dust',
-    particleColor: C('#e6c8ba'),
-    sky: C('#120705'),
+    particleColor: C('#e6d2c8'),
+    sky: C('#120706'),
   },
   glacial: {
     id: 'glacial',
     name: '冰封岩层',
-    desc: '钴蓝玄冰洞壁与皑皑积雪，寒雾在洞中呼啸。',
-    rockA: C('#5c8cb8'),
-    rockB: C('#2e527a'),
-    rockC: C('#b8e2f8'),
-    fog: C('#091826'),
-    fogDensity: 0.02,
+    desc: '深邃钴青反光玄冰洞壁与厚重纯白积雪台地，寒雾呼啸。',
+    rockA: C('#195d86'),
+    rockB: C('#0c2f48'),
+    rockC: C('#d2e4f0'),
+    fog: C('#071826'),
+    fogDensity: 0.019,
     ambient: 0.54,
-    ambientColor: C('#8db8d8'),
+    ambientColor: C('#7cb2d6'),
     deco: 'ice',
-    decoColorA: C('#96e6ff'),
-    decoColorB: C('#7a9ee6'),
+    decoColorA: C('#5ad8ff'),
+    decoColorB: C('#2b80c8'),
     particles: 'snow',
-    particleColor: C('#dceef8'),
-    sky: C('#07121e'),
+    particleColor: C('#e4f2fc'),
+    sky: C('#05121e'),
   },
 };
 

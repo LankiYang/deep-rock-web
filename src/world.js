@@ -44,15 +44,50 @@ float drgNoise(vec3 x){
     f.z
   );
 }
+// 原版标志性“锐利三角碎面低多边形岩纹”：3 组交错斜切晶体平面阶跃，零糊状云雾噪点！
+float drgShardCamo(vec3 p){
+  vec3 a = p * 1.18;
+  float p1 = fract(dot(a, vec3(0.73, 0.41, -0.54)) + floor(a.y * 0.85) * 0.37);
+  float p2 = fract(dot(a, vec3(-0.48, 0.77, 0.42)) + floor(a.x * 0.75) * 0.53);
+  float p3 = fract(dot(a, vec3(0.39, -0.52, 0.76)) + floor(a.z * 0.80) * 0.29);
+  float c1 = step(0.47, p1);
+  float c2 = step(0.51, p2);
+  float c3 = step(0.43, p3);
+  vec3 b = p * 0.44;
+  float big = step(0.49, fract(dot(b, vec3(0.61, -0.35, 0.71)) + floor(dot(b, vec3(-0.45, 0.81, 0.38))) * 0.618));
+  return c1 * 0.32 + c2 * 0.28 + c3 * 0.22 + big * 0.18;
+}
+// 3D Voronoi 结晶/卵石/气孔单胞散列（仅在矿脉/压实土/平台像素分支按需调用，保证 60fps！）
+vec2 drgCell(vec3 p){
+  vec3 ip = floor(p);
+  vec3 fp = fract(p);
+  float d1 = 8.0, d2 = 8.0, id = 0.0;
+  for (int x = -1; x <= 1; x++) {
+    for (int y = -1; y <= 1; y++) {
+      for (int z = -1; z <= 1; z++) {
+        vec3 g = vec3(float(x), float(y), float(z));
+        vec3 cell = ip + g;
+        vec3 rnd = fract(sin(vec3(
+          dot(cell, vec3(127.1, 311.7, 74.7)),
+          dot(cell, vec3(269.5, 183.3, 246.1)),
+          dot(cell, vec3(113.5, 271.9, 124.6))
+        )) * 43758.5453);
+        vec3 diff = g + rnd - fp;
+        float dist = dot(diff, diff);
+        if (dist < d1) { d2 = d1; d1 = dist; id = rnd.x; }
+        else if (dist < d2) { d2 = dist; }
+      }
+    }
+  }
+  return vec2(sqrt(d2) - sqrt(d1), id);
+}
 float drgTerrainH(vec3 p, float isOre, float isPlat, float isGold){
-  // 尖锐凿刻层理与棱面裂纹（避免圆润水波噪点，呈现 DRG 标志性硬朗低多边形凿面）
-  float strata = sin(p.y * 2.1 + sin(p.x * 0.22 + p.z * 0.2) * 1.9) * 0.28;
-  float chiseled = abs(drgNoise(p * 2.4) * 2.0 - 1.0) * 0.45 + abs(drgNoise(p * 6.8) * 2.0 - 1.0) * 0.16;
+  float strata = sin(p.y * 2.1 + sin(p.x * 0.22 + p.z * 0.2) * 1.9) * 0.24;
+  float chiseled = abs(drgNoise(p * 2.4) * 2.0 - 1.0) * 0.36 + drgShardCamo(p) * 0.22;
   float rockH = chiseled + strata;
-  float oreH = abs(drgNoise(p * 5.6) * 2.0 - 1.0) * 0.78 + drgNoise(p * 11.5) * 0.18;
-  float platH = drgNoise(p * 5.2) * 0.55;
-  // 纯金矿脉保留清晰硬朗的锻打金属棱面，仅做细腻锤纹凹凸（绝不糊成云雾斑）
-  float goldH = drgNoise(p * 8.5) * 0.42 + abs(drgNoise(p * 19.0) * 2.0 - 1.0) * 0.14;
+  float oreH = abs(drgNoise(p * 6.2) * 2.0 - 1.0) * 0.85 + drgNoise(p * 13.0) * 0.20;
+  float platH = drgNoise(p * 5.2) * 0.50;
+  float goldH = drgNoise(p * 8.2) * 0.45 + abs(drgNoise(p * 18.0) * 2.0 - 1.0) * 0.16;
   return mix(mix(mix(rockH, platH, isPlat), oreH, isOre), goldH, isGold);
 }
 `;
@@ -144,154 +179,220 @@ transformed.z += cos(drgPh * 0.83 + 1.1) * 0.022 * drgHMask;\n`
         vec3 drgWNorm = length(drgWCross) > 1e-6 ? normalize(drgWCross) : vec3(0.0, 1.0, 0.0);
         if (!gl_FrontFacing) drgWNorm = -drgWNorm;
         float drgUp = clamp(drgWNorm.y, 0.0, 1.0);
-        float drgIsScorch = smoothstep(0.45, 0.80, vMat.x) * smoothstep(0.45, 0.80, vMat.y);
-        float drgIsMetalOre = smoothstep(0.42, 0.62, vMat.y) * (1.0 - drgIsScorch);
-        float drgIsMagnite = drgIsMetalOre * smoothstep(0.18, 0.45, vColor.b / max(vColor.r, 0.01));
-        float drgIsGold = drgIsMetalOre * (1.0 - drgIsMagnite);
-        float drgIsPlat = smoothstep(0.35, 0.72, vMat.x) * smoothstep(0.04, 0.12, vGlow) * (1.0 - drgIsMetalOre) * (1.0 - drgIsScorch);
-        float drgIsDirt = smoothstep(0.35, 0.72, vMat.x) * (1.0 - smoothstep(0.04, 0.12, vGlow)) * (1.0 - drgIsMetalOre) * (1.0 - drgIsScorch);
-        float drgIsOre = smoothstep(0.12, 0.22, vGlow) * (1.0 - smoothstep(0.45, 0.75, vMat.x)) * (1.0 - drgIsMetalOre) * (1.0 - drgIsScorch);
-        float drgIsRock = clamp(1.0 - drgIsOre - drgIsMetalOre - drgIsPlat - drgIsDirt - drgIsScorch, 0.0, 1.0);
 
-        float drgStrata = sin(vWorldPos.y * 2.15 + sin(vWorldPos.x * 0.22 + vWorldPos.z * 0.2) * 2.0 + drgNoise(vWorldPos * 0.4) * 1.2) * 0.5 + 0.5;
-        float drgStrataFine = sin(vWorldPos.y * 7.2 + drgNoise(vWorldPos * 1.1) * 2.1) * 0.5 + 0.5;
-        float drgGrain = drgNoise(vWorldPos * 2.2) * 0.65 + drgNoise(vWorldPos * 6.4) * 0.35;
-        float drgRidge = abs(drgNoise(vWorldPos * 1.55 + vec3(0.0, drgStrata * 0.35, 0.0)) * 2.0 - 1.0);
-        float drgCrevice = 1.0 - smoothstep(0.0, 0.14, drgRidge);
+        // 零歧义精准材质编码解包（跨材质三角面已硬切分，vMat 在面内恒定无串色！）
+        float drgIsScorch = smoothstep(0.18, 0.75, min(vMat.x, vMat.y)) * step(abs(vMat.x - vMat.y), 0.14);
+        float drgSpecBand = step(0.85, vMat.x) * step(vMat.y, 0.48) * (1.0 - drgIsScorch);
+        float drgIsDirt = drgSpecBand * step(vMat.y, 0.06);
+        float drgIsPlat = drgSpecBand * step(0.06, vMat.y) * step(vMat.y, 0.22);
+        float drgIsOrg  = drgSpecBand * step(0.22, vMat.y);
 
-        // 干净硬朗的岩石地质层理与棱面凿刻明暗（增强深裂缝阴影，矿脉微晶仅在矿脉分支计算以保持高帧率）
-        float drgRockShade = 0.76 + 0.25 * drgStrata + (drgGrain - 0.5) * 0.19 - drgCrevice * 0.20;
+        float drgOreBand = step(vMat.x, 0.08) * step(0.08, vMat.y);
+        float drgIsGold     = drgOreBand * step(vMat.y, 0.21);
+        float drgIsNitra    = drgOreBand * step(0.21, vMat.y) * step(vMat.y, 0.35);
+        float drgIsMorkite  = drgOreBand * step(0.35, vMat.y) * step(vMat.y, 0.49);
+        float drgIsRedSugar = drgOreBand * step(0.49, vMat.y) * step(vMat.y, 0.63);
+        float drgIsCroppa   = drgOreBand * step(0.63, vMat.y) * step(vMat.y, 0.77);
+        float drgIsMagnite  = drgOreBand * step(0.77, vMat.y) * step(vMat.y, 0.91);
+        float drgIsGemWall  = drgOreBand * step(0.91, vMat.y);
+        float drgIsMetalOre = max(drgIsGold, drgIsMagnite);
+        float drgIsOre      = clamp(drgOreBand - drgIsMetalOre, 0.0, 1.0);
+        float drgIsRock     = clamp(1.0 - drgOreBand - drgSpecBand - drgIsScorch, 0.0, 1.0);
+
+        float drgStrata = sin(vWorldPos.y * 2.15 + sin(vWorldPos.x * 0.22 + vWorldPos.z * 0.2) * 1.9 + drgNoise(vWorldPos * 0.36) * 0.9) * 0.5 + 0.5;
+        float drgGrain = drgNoise(vWorldPos * 2.4) * 0.62 + drgNoise(vWorldPos * 6.8) * 0.38;
+        float drgShard = drgShardCamo(vWorldPos);
+
+        // 原版通用硬朗三角碎面岩质（直接替掉糊状云纹，赋予五大群系极高辨识度的低多边形碎岩质感！）
+        float drgRockShade = 0.74 + 0.32 * drgShard + (drgStrata - 0.5) * 0.14;
         diffuseColor.rgb *= mix(1.0, drgRockShade, drgIsRock);
 
-        // 群系专属真实地貌表层
+        // 五大群系 1:1 还原官方实机表层地貌
         float drgSnowMask = 0.0;
         float drgMossMask = 0.0;
         float drgMagmaCrack = 0.0;
-        float drgCrystalVein = 0.0;
-        float drgSaltSpark = 0.0;
+        float drgSaltFloor = 0.0;
         float drgDampMask = 0.0;
         if (uBiome < 0.5) {
-          // 晶簇洞穴：冷峻深蓝板岩层理 + 精细石英微裂晶脉（克制宽度，突出3D通透晶簇主体）
-          float slateBand = smoothstep(0.60, 0.90, drgStrata);
-          diffuseColor.rgb = mix(diffuseColor.rgb, diffuseColor.rgb * vec3(1.16, 1.24, 1.36), slateBand * drgIsRock * 0.52);
-          float qCrack = abs(drgNoise(vWorldPos * 0.76 + vec3(3.1, drgStrata * 0.4, -2.7)) * 2.0 - 1.0);
-          float qPatch = smoothstep(0.62, 0.88, drgNoise(vWorldPos * 0.18 - 4.2));
-          drgCrystalVein = smoothstep(0.042, 0.008, qCrack) * qPatch * drgIsRock;
-          diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.36, 0.76, 0.98), drgCrystalVein * 0.65);
+          // 晶簇洞穴（对照 Crystalline caverns preview.png）：深石油青板岩侧壁 + 横向浅青层纹 + 浅灰尘岩朝上台地（彻底移除虚假青色面条线！）
+          float tealStreak = smoothstep(0.64, 0.90, drgStrata) * step(0.42, drgShard);
+          diffuseColor.rgb = mix(diffuseColor.rgb, diffuseColor.rgb * vec3(1.20, 1.32, 1.30), tealStreak * (1.0 - drgUp) * drgIsRock * 0.55);
+          float dustFloor = smoothstep(0.56, 0.84, drgUp) * drgIsRock;
+          vec3 dustCol = mix(vec3(0.36, 0.43, 0.44), vec3(0.58, 0.64, 0.62), drgShard);
+          diffuseColor.rgb = mix(diffuseColor.rgb, dustCol, dustFloor * 0.84);
         } else if (uBiome < 1.5) {
-          // 菌沼：朝上岩面覆盖深润绒感森林苔藓 + 陡壁潮湿反光水渍与腐殖暗纹
-          drgMossMask = smoothstep(0.50, 0.82, drgUp) * smoothstep(0.30, 0.70, drgNoise(vWorldPos * 0.56)) * drgIsRock;
-          vec3 mossCol = mix(vec3(0.11, 0.27, 0.09), vec3(0.21, 0.42, 0.15), drgGrain);
-          diffuseColor.rgb = mix(diffuseColor.rgb, mossCol, drgMossMask * 0.86);
-          drgDampMask = (1.0 - drgUp) * smoothstep(0.46, 0.80, drgNoise(vWorldPos * vec3(0.7, 0.24, 0.7))) * drgIsRock;
-          diffuseColor.rgb = mix(diffuseColor.rgb, diffuseColor.rgb * vec3(0.72, 0.82, 0.70), drgDampMask * 0.45);
+          // 菌沼（对照 Fungus bogs preview.png）：橄榄褐绿碎岩壁 + 鲜润深绿苔藓朝上台地 + 潮湿暗泽水渍
+          drgMossMask = smoothstep(0.48, 0.80, drgUp) * smoothstep(0.24, 0.66, drgNoise(vWorldPos * 0.52) + 0.18) * drgIsRock;
+          vec3 mossCol = mix(vec3(0.08, 0.28, 0.06), vec3(0.20, 0.48, 0.11), drgShard);
+          diffuseColor.rgb = mix(diffuseColor.rgb, mossCol, drgMossMask * 0.90);
+          drgDampMask = (1.0 - drgUp) * smoothstep(0.44, 0.78, drgNoise(vWorldPos * vec3(0.7, 0.24, 0.7))) * drgIsRock;
+          diffuseColor.rgb = mix(diffuseColor.rgb, diffuseColor.rgb * vec3(0.76, 0.88, 0.66), drgDampMask * 0.42);
         } else if (uBiome < 2.5) {
-          // 熔火核心：焦黑玄武岩 + 锋利炽热熔岩裂脉（白黄高温裂芯 + 焦黑岩壳边缘） + 顶部微灰火山烬层
-          diffuseColor.rgb *= mix(1.0, 0.68, drgIsRock);
-          float ashCap = smoothstep(0.68, 0.92, drgUp) * smoothstep(0.42, 0.76, drgNoise(vWorldPos * 0.38 + 2.1)) * drgIsRock;
-          diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.20, 0.16, 0.16), ashCap * 0.40);
-          float crackDist = abs(drgNoise(vWorldPos * 0.62 + vec3(drgGrain * 0.24, drgStrata * 0.35, -drgGrain * 0.22)) * 2.0 - 1.0);
-          float crackPatch = smoothstep(0.40, 0.76, drgNoise(vWorldPos * 0.16 + 7.3));
-          drgMagmaCrack = smoothstep(0.068, 0.008, crackDist) * crackPatch * (0.36 + 0.64 * smoothstep(0.14, 0.78, drgUp)) * drgIsRock;
-          diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.06, 0.028, 0.016), smoothstep(0.15, 0.04, crackDist) * crackPatch * drgIsRock * 0.84);
+          // 熔火核心（对照 Magma core preview.png）：冷峻深炭灰玄武岩碎面 + 锋利炽红白热熔岩裂脉（极强冷炭 vs 炽火对比！）
+          diffuseColor.rgb *= mix(1.0, 0.78, drgIsRock);
+          float crackDist = abs(drgNoise(vWorldPos * 0.60 + vec3(drgGrain * 0.22, drgStrata * 0.30, -drgGrain * 0.20)) * 2.0 - 1.0);
+          float crackPatch = smoothstep(0.42, 0.78, drgNoise(vWorldPos * 0.16 + 7.3));
+          drgMagmaCrack = smoothstep(0.064, 0.008, crackDist) * crackPatch * (0.34 + 0.66 * smoothstep(0.14, 0.76, drgUp)) * drgIsRock;
+          diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.04, 0.025, 0.02), smoothstep(0.14, 0.035, crackDist) * crackPatch * drgIsRock * 0.88);
         } else if (uBiome < 3.5) {
-          // 盐坑：风化沉积红陶峡谷 + 局部天然盐霜脉（打破死板水平斑马条纹） + 岩盐微晶闪点
-          float saltErode = smoothstep(0.26, 0.74, drgNoise(vWorldPos * 0.21 + vec3(5.2, 0.9, -3.4)));
-          float roseBand = smoothstep(0.46, 0.78, drgStrata + (drgGrain - 0.5) * 0.25) * 0.42;
-          float chalkBand = smoothstep(0.79, 0.96, drgStrataFine + (drgGrain - 0.5) * 0.32) * saltErode * 0.48;
-          vec3 roseClay = vec3(0.68, 0.36, 0.30);
-          vec3 saltCrust = vec3(0.88, 0.76, 0.70);
-          diffuseColor.rgb = mix(diffuseColor.rgb, roseClay * (0.88 + 0.16 * drgGrain), roseBand * drgIsRock);
-          diffuseColor.rgb = mix(diffuseColor.rgb, saltCrust * (0.90 + 0.12 * drgGrain), chalkBand * drgIsRock);
-          drgSaltSpark = smoothstep(0.82, 0.96, drgNoise(vWorldPos * 12.5)) * (0.35 + 0.65 * chalkBand) * drgIsRock;
-          diffuseColor.rgb += vec3(0.24, 0.20, 0.18) * drgSaltSpark;
+          // 盐坑（对照 Salt pits preview.png）：深血红陶岩沉积陡壁 + 明亮雪白微粉盐霜朝上地板！
+          float crimsonBand = smoothstep(0.42, 0.78, drgStrata + (drgShard - 0.5) * 0.35);
+          vec3 bloodClay = mix(vec3(0.28, 0.055, 0.04), vec3(0.68, 0.14, 0.10), crimsonBand);
+          diffuseColor.rgb = mix(diffuseColor.rgb, bloodClay * (0.82 + 0.30 * drgShard), (1.0 - drgUp * 0.7) * drgIsRock * 0.85);
+          drgSaltFloor = smoothstep(0.56, 0.82, drgUp) * drgIsRock;
+          vec3 whiteSalt = mix(vec3(0.76, 0.74, 0.72), vec3(0.95, 0.92, 0.90), drgShard);
+          diffuseColor.rgb = mix(diffuseColor.rgb, whiteSalt, drgSaltFloor * 0.92);
         } else {
-          // 冰封岩层：朝上洞底覆盖微带冰蓝暗调的立体积雪，陡壁为高反光通透深钴蓝坚冰
-          drgSnowMask = smoothstep(0.54, 0.82, drgUp) * smoothstep(0.22, 0.52, drgNoise(vWorldPos * 0.42) + 0.28) * drgIsRock;
-          float iceFracture = 1.0 - smoothstep(0.0, 0.22, abs(drgNoise(vWorldPos * vec3(0.44, 0.28, 0.44) + vec3(0.0, drgStrata * 0.3, 0.0)) * 2.0 - 1.0));
-          float icePatch = smoothstep(0.35, 0.78, drgNoise(vWorldPos * 0.19 - 3.1));
-          diffuseColor.rgb = mix(diffuseColor.rgb * vec3(0.76, 0.88, 1.02), vec3(0.42, 0.80, 1.0), iceFracture * icePatch * (1.0 - drgSnowMask) * drgIsRock * 0.62);
-          vec3 snowCol = mix(vec3(0.66, 0.79, 0.92), vec3(0.84, 0.92, 0.99), 0.38 + 0.42 * drgGrain + 0.20 * drgStrata);
-          diffuseColor.rgb = mix(diffuseColor.rgb, snowCol, drgSnowMask * 0.92);
+          // 冰封岩层（对照 Glacial strata preview.png + Smooth Ice + Snow）：深邃钴青反光三角碎冰壁 + 纯白厚重粉雪台地！
+          drgSnowMask = smoothstep(0.55, 0.82, drgUp) * smoothstep(0.18, 0.48, drgNoise(vWorldPos * 0.38) + 0.32) * drgIsRock;
+          vec3 deepIce = mix(vec3(0.035, 0.18, 0.30), vec3(0.14, 0.52, 0.74), drgShard);
+          diffuseColor.rgb = mix(diffuseColor.rgb, deepIce, (1.0 - drgSnowMask) * drgIsRock * 0.88);
+          vec3 snowCol = mix(vec3(0.76, 0.84, 0.90), vec3(0.94, 0.97, 1.00), 0.35 + 0.65 * drgShard);
+          diffuseColor.rgb = mix(diffuseColor.rgb, snowCol, drgSnowMask * 0.95);
         }
 
-        // 工程奶酪平台多孔泡沫 / 压实土粗砾土块 / 矿脉锋利结晶切面
-        if (drgIsPlat > 0.05) {
-          float pore = smoothstep(0.26, 0.64, drgNoise(vWorldPos * 5.2));
-          float subPore = smoothstep(0.40, 0.72, drgNoise(vWorldPos * 12.0));
-          diffuseColor.rgb *= mix(1.0, 0.72 + 0.24 * pore + 0.12 * subPore, drgIsPlat);
+        // 功能特殊地形：压实土 / 工程奶酪平台 / 异虫卵有机肉膜
+        float drgCellEdge = 0.5;
+        float drgCellId = 0.5;
+        float drgOrgPustule = 0.0;
+        if (drgIsPlat > 0.5) {
+          // 工程 Plastcrete 奶酪平台：鲜亮橘黄多孔泡沫 + 深黄圆孔凹坑
+          vec2 pc = drgCell(vWorldPos * 3.4);
+          float pit = smoothstep(0.02, 0.18, pc.x);
+          vec3 foamCol = mix(vec3(0.54, 0.28, 0.04), vec3(0.92, 0.56, 0.11), 0.35 + 0.65 * pit) * (0.90 + 0.16 * pc.y);
+          diffuseColor.rgb = foamCol;
         }
-        if (drgIsDirt > 0.05) {
-          float clods = drgNoise(vWorldPos * 3.2);
-          float pebbles = drgNoise(vWorldPos * 9.5);
-          float gravelSpeck = smoothstep(0.72, 0.92, pebbles);
-          diffuseColor.rgb *= mix(1.0, 0.70 + 0.26 * clods + 0.24 * pebbles, drgIsDirt);
-          diffuseColor.rgb += vec3(0.11, 0.08, 0.05) * gravelSpeck * drgIsDirt;
+        if (drgIsDirt > 0.5) {
+          // 压实土（对照 Compacted Dirt.png）：温暖褐土基底密嵌深炭褐棱角砾石与零星浅沙石
+          vec2 dc = drgCell(vWorldPos * 4.8);
+          float isDarkRock = step(0.46, dc.y) * smoothstep(0.04, 0.14, dc.x);
+          float isPaleRock = step(0.89, dc.y) * smoothstep(0.05, 0.15, dc.x);
+          vec3 soilCol = mix(vec3(0.24, 0.16, 0.085), vec3(0.38, 0.26, 0.14), drgGrain);
+          soilCol = mix(soilCol, vec3(0.11, 0.085, 0.062) * (0.8 + 0.4 * dc.y), isDarkRock * 0.82);
+          soilCol = mix(soilCol, vec3(0.62, 0.56, 0.42), isPaleRock * 0.85);
+          diffuseColor.rgb = soilCol;
         }
+        if (drgIsOrg > 0.5) {
+          // 异虫卵有机质（对照 Alien Egg markings.jpg）：深邃暗酒红碎面肉质筋膜 + 琥珀小菌泡（绝不发粉发亮！）
+          vec2 oc = drgCell(vWorldPos * 5.2);
+          float fold = smoothstep(0.04, 0.22, oc.x);
+          drgOrgPustule = step(0.90, oc.y) * smoothstep(0.22, 0.06, oc.x);
+          vec3 flesh = mix(vec3(0.09, 0.015, 0.028), vec3(0.32, 0.052, 0.085), fold * (0.45 + 0.55 * drgShard));
+          diffuseColor.rgb = mix(flesh, vec3(0.76, 0.30, 0.06), drgOrgPustule * 0.85);
+        }
+
+        // 9 大矿种 1:1 专属官方实机程序化纹理（全部只在矿脉像素按需计算！）
         float drgOreFacet = 0.5;
         float drgOreInner = 0.0;
-        vec3 drgWView = normalize(cameraPosition - vWorldPos);
-        if (drgIsOre > 0.05) {
-          // 晶矿脉（硝晶/墨晶/红糖晶/翠矿/紫珍珠/黄玉/苦晶/耀晶脉岩）：深润宝石内吸收 + Snell 折射晶裂（告别发白肥皂斑！）
-          vec3 oreRefr = refract(-drgWView, drgWNorm, 0.65);
-          drgOreFacet = smoothstep(0.10, 0.78, abs(drgNoise(vWorldPos * 4.8) * 2.0 - 1.0));
-          drgOreInner = pow(clamp(drgNoise((vWorldPos + oreRefr * 0.20) * 6.2), 0.0, 1.0), 2.1);
-          vec3 jewelBase = pow(max(diffuseColor.rgb, vec3(0.015)), vec3(1.36)) * (0.42 + 0.44 * drgOreFacet);
-          diffuseColor.rgb = mix(diffuseColor.rgb, jewelBase, drgIsOre);
-        }
         float drgGoldFacet = 0.5;
-        float drgMagCrack = 0.0;
-        if (drgIsMetalOre > 0.02) {
-          // 24K 纯金 & 深黑铁火山赤铁矿脉：锐利锤纹凹缝对比 + 黑铁炽红火山裂脉
-          float goldHammer = drgNoise(vWorldPos * 7.4);
-          float goldMicro = drgNoise(vWorldPos * 20.0);
-          float goldCavity = smoothstep(0.06, 0.58, abs(drgNoise(vWorldPos * 3.4) * 2.0 - 1.0));
-          drgGoldFacet = clamp(goldCavity * 0.65 + goldHammer * 0.35, 0.0, 1.0);
-          vec3 goldF0 = mix(vec3(0.68, 0.32, 0.024), vec3(0.98, 0.58, 0.082), 0.42 + 0.38 * goldHammer + 0.20 * goldMicro);
-          goldF0 *= (0.56 + 0.48 * goldCavity);
-          // 赤铁（Magnite）：深邃黑钢/炭黑重金属母质 + 炽热火山熔橙裂隙脉
-          float magSeam = abs(drgNoise(vWorldPos * 3.8 + vec3(goldHammer * 0.3)) * 2.0 - 1.0);
-          drgMagCrack = smoothstep(0.15, 0.025, magSeam) * smoothstep(0.32, 0.72, drgNoise(vWorldPos * 1.45 + 4.1)) * drgIsMagnite;
-          vec3 magF0 = mix(vec3(0.068, 0.072, 0.088), vec3(0.20, 0.21, 0.25), smoothstep(0.16, 0.84, drgGoldFacet));
-          magF0 *= (0.70 + 0.36 * goldMicro);
-          magF0 = mix(magF0, vec3(0.86, 0.24, 0.04), drgMagCrack * 0.85);
-          vec3 metalF0 = mix(goldF0, magF0, drgIsMagnite);
-          diffuseColor.rgb = mix(diffuseColor.rgb, metalF0, drgIsMetalOre);
+        float drgMagStud = 0.0;
+        float drgMorkSpark = 0.0;
+        float drgNitraGlint = 0.0;
+        vec3 drgWView = normalize(cameraPosition - vWorldPos);
+        if (drgIsGold > 0.5) {
+          // 1) 黄金（对照 Gold vein.jpg）：密集多面体琥珀金小卵块 + 深古铜暗缝，纯暖金高光零偏绿！
+          vec2 gc = drgCell(vWorldPos * 4.8);
+          float seam = smoothstep(0.018, 0.10, gc.x);
+          drgGoldFacet = clamp(seam * (0.45 + 0.55 * gc.y), 0.0, 1.0);
+          vec3 nuggetCol = mix(vec3(0.66, 0.32, 0.016), vec3(1.00, 0.68, 0.065), gc.y);
+          vec3 bronzeCrevice = vec3(0.18, 0.070, 0.005);
+          diffuseColor.rgb = mix(bronzeCrevice, nuggetCol, seam) * (0.88 + 0.22 * drgShard);
+        } else if (drgIsNitra > 0.5) {
+          // 2) 硝晶（对照 Nitra.jpg）：高频锐利不透明深猩红三角鳞片 + 漆黑深红缝隙（告别橙黄六边网纹！）
+          vec2 nc = drgCell(vWorldPos * 7.2);
+          float shard = drgShardCamo(vWorldPos * 3.4);
+          float seam = smoothstep(0.015, 0.11, nc.x);
+          drgOreFacet = clamp(seam * (0.35 + 0.65 * shard), 0.0, 1.0);
+          drgNitraGlint = step(0.86, nc.y) * seam;
+          vec3 scaleCol = mix(vec3(0.32, 0.016, 0.006), vec3(0.82, 0.065, 0.012), nc.y * 0.55 + shard * 0.45);
+          diffuseColor.rgb = mix(vec3(0.07, 0.004, 0.003), scaleCol, seam);
+        } else if (drgIsMorkite > 0.5) {
+          // 3) 墨晶（对照 Morkite.jpg）：深黑凹床密嵌小颗深墨青/祖母绿抛光方晶！
+          vec2 mc = drgCell(vWorldPos * 6.4);
+          float crystalTop = smoothstep(0.11, 0.27, mc.x);
+          drgOreFacet = crystalTop * (0.35 + 0.65 * mc.y);
+          drgMorkSpark = step(0.80, mc.y) * crystalTop;
+          vec3 tealCube = mix(vec3(0.010, 0.12, 0.13), vec3(0.075, 0.48, 0.46), mc.y);
+          diffuseColor.rgb = mix(vec3(0.004, 0.012, 0.015), tealCube, crystalTop);
+        } else if (drgIsRedSugar > 0.5) {
+          // 4) 红糖晶（对照 Red Sugar.jpg）：鲜亮朱红多面体发光结晶 + 炽热橙红内芯！
+          vec2 rc = drgCell(vWorldPos * 3.8);
+          float seam = smoothstep(0.02, 0.12, rc.x);
+          drgOreFacet = seam * (0.5 + 0.5 * rc.y);
+          drgOreInner = smoothstep(0.10, 0.34, rc.x) * (0.5 + 0.5 * rc.y);
+          vec3 rubyCol = mix(vec3(0.58, 0.025, 0.010), vec3(0.96, 0.13, 0.020), rc.y);
+          diffuseColor.rgb = mix(vec3(0.24, 0.012, 0.005), rubyCol, seam);
+        } else if (drgIsCroppa > 0.5) {
+          // 5) 翠矿（对照 Croppa vein.jpg）：浓郁斑驳深翠绿矿脊 + 深黑紫棘刺根斑（克制亮度绝不过曝！）
+          vec2 cc = drgCell(vWorldPos * 4.8);
+          float mottle = smoothstep(0.16, 0.84, drgNoise(vWorldPos * 3.4) * 0.65 + drgShard * 0.35);
+          float isPurpleRoot = step(0.78, cc.y) * smoothstep(0.04, 0.16, cc.x);
+          drgOreFacet = mix(mottle, 0.85, isPurpleRoot);
+          vec3 greenRidge = mix(vec3(0.055, 0.22, 0.055), vec3(0.26, 0.56, 0.13), mottle);
+          vec3 purpleSpike = mix(vec3(0.06, 0.02, 0.09), vec3(0.46, 0.08, 0.50), cc.y);
+          diffuseColor.rgb = mix(greenRidge, purpleSpike, isPurpleRoot * 0.90);
+        } else if (drgIsMagnite > 0.5) {
+          // 6) 赤铁（对照 Magnite.jpg）：深红褐/巧克力铁岩柱 + 深墨青绿金属八面体嵌粒（严控暗度杜绝发橙！）
+          vec2 mg = drgCell(vWorldPos * 4.6);
+          drgMagStud = step(0.72, mg.y) * smoothstep(0.04, 0.16, mg.x);
+          drgGoldFacet = drgMagStud;
+          vec3 rustRock = mix(vec3(0.042, 0.013, 0.007), vec3(0.145, 0.042, 0.016), drgShard) * (0.82 + 0.30 * drgGrain);
+          vec3 tealNode = mix(vec3(0.018, 0.11, 0.095), vec3(0.075, 0.28, 0.24), mg.y);
+          diffuseColor.rgb = mix(rustRock, tealNode, drgMagStud * 0.95);
+        } else if (drgIsGemWall > 0.5) {
+          // 7) 紫珍珠 / 黄玉 / 苦晶 / 耀晶脉岩 / 异虫卵 / 耀晶核：沉稳暗母岩 + 清晰小晶粒，高能核心满亮发光！
+          vec2 wc = drgCell(vWorldPos * 5.2);
+          float isSpeck = step(0.80, wc.y) * smoothstep(0.04, 0.18, wc.x);
+          float isBrightCore = smoothstep(0.85, 1.25, vGlow);
+          drgOreFacet = max(isSpeck, isBrightCore);
+          drgOreInner = max(isSpeck, isBrightCore);
+          vec3 hostRock = diffuseColor.rgb * (0.32 + 0.26 * drgShard);
+          vec3 speckCol = pow(max(diffuseColor.rgb, vec3(0.04)), vec3(0.82)) * 1.42;
+          diffuseColor.rgb = mix(mix(hostRock, speckCol, isSpeck * 0.85), diffuseColor.rgb, isBrightCore);
         }
+
         // 爆炸焦黑炽坑（C4 / 榴弹 / 自爆虫 / 熔岩巨爆虫炸出的碳黑焦壳 + 龟裂暗红余烬）
         float drgScorchEmber = 0.0;
         if (drgIsScorch > 0.04) {
           float scCrack = abs(drgNoise(vWorldPos * 2.3 + vec3(drgGrain * 0.45)) * 2.0 - 1.0);
           float scFine = drgNoise(vWorldPos * 8.5);
           drgScorchEmber = smoothstep(0.11, 0.015, scCrack) * smoothstep(0.32, 0.78, drgNoise(vWorldPos * 0.65 + 3.7)) * drgIsScorch;
-          vec3 charCol = vec3(0.052, 0.043, 0.046) * (0.72 + 0.56 * scFine);
+          vec3 charCol = vec3(0.045, 0.038, 0.040) * (0.72 + 0.56 * scFine);
           diffuseColor.rgb = mix(diffuseColor.rgb, charCol, drgIsScorch * 0.94);
         }
       `;
 
       roughChunk += `
-        float drgRough = 0.86 - drgGrain * 0.14;
-        if (uBiome < 0.5) drgRough = mix(0.70 - drgGrain * 0.16, 0.14, drgCrystalVein);         // 晶簇板岩冷光 + 石英晶脉镜面
-        else if (uBiome < 1.5) drgRough = mix(mix(0.58, 0.28, drgDampMask), 0.88, drgMossMask); // 菌沼湿壁反光，苔藓柔绒
-        else if (uBiome < 2.5) drgRough = 0.56 - drgGrain * 0.16;                               // 玄武岩半光泽
-        else if (uBiome < 3.5) drgRough = mix(0.84 - drgGrain * 0.12, 0.16, drgSaltSpark);      // 盐坑陶土哑光 + 盐晶闪点
-        else if (uBiome > 3.5) drgRough = mix(0.11, 0.82, drgSnowMask);                         // 坚冰镜面冰光，积雪柔哑
-        drgRough = mix(drgRough, 0.88, drgIsPlat + drgIsDirt);
-        drgRough = mix(drgRough, 0.94, drgIsScorch);                                            // 焦炭哑光粗糙表层
-        drgRough = mix(drgRough, mix(0.18, 0.06, drgOreFacet), drgIsOre);                       // 晶矿：玻璃级锐利反光晶面 0.06~0.18
-        drgRough = mix(drgRough, mix(0.28, 0.12, drgGoldFacet), drgIsGold);                     // 24K 纯金：抛光棱面 0.12 镜面 + 锻打凹槽 0.28 缎金
-        drgRough = mix(drgRough, mix(0.36, 0.14, drgGoldFacet), drgIsMagnite);                  // 赤铁：粗糙黑铁 0.36 + 抛光赤铜脉 0.14
+        float drgRough = 0.86 - drgShard * 0.14;
+        if (uBiome < 0.5) drgRough = mix(0.68 - drgShard * 0.14, 0.86, smoothstep(0.56, 0.84, drgUp)); // 晶簇板岩半哑光 + 尘岩台地柔哑
+        else if (uBiome < 1.5) drgRough = mix(mix(0.62, 0.28, drgDampMask), 0.90, drgMossMask);
+        else if (uBiome < 2.5) drgRough = 0.64 - drgShard * 0.14;
+        else if (uBiome < 3.5) drgRough = mix(0.84 - drgShard * 0.10, 0.76, drgSaltFloor);
+        else if (uBiome > 3.5) drgRough = mix(0.11, 0.86, drgSnowMask);
+        drgRough = mix(drgRough, 0.92, drgIsDirt);
+        drgRough = mix(drgRough, 0.88, drgIsPlat);
+        drgRough = mix(drgRough, 0.38, drgIsOrg);
+        drgRough = mix(drgRough, 0.94, drgIsScorch);
+        drgRough = mix(drgRough, mix(0.26, 0.11, drgGoldFacet), drgIsGold);
+        drgRough = mix(drgRough, mix(0.76, 0.18, drgMagStud), drgIsMagnite);
+        drgRough = mix(drgRough, mix(0.32, 0.12, drgOreFacet), drgIsNitra);
+        drgRough = mix(drgRough, mix(0.82, 0.08, drgOreFacet), drgIsMorkite);
+        drgRough = mix(drgRough, 0.12, drgIsRedSugar);
+        drgRough = mix(drgRough, mix(0.64, 0.18, drgOreFacet), drgIsCroppa);
+        drgRough = mix(drgRough, mix(0.74, 0.14, drgOreFacet), drgIsGemWall);
         roughnessFactor = clamp(drgRough, 0.06, 0.96);
       `;
 
       metalChunk += `
-        float drgMetal = 0.05;
-        if (uBiome < 0.5) drgMetal = 0.10;
+        float drgMetal = 0.04;
+        if (uBiome < 0.5) drgMetal = 0.08;
         else if (uBiome > 3.5) drgMetal = mix(0.12, 0.02, drgSnowMask);
-        drgMetal = mix(drgMetal, 0.02, drgIsPlat + drgIsDirt + drgIsScorch);
-        drgMetal = mix(drgMetal, 0.14, drgIsOre);                                               // 晶矿保持真电介质玻璃反光（白高光 + 深宝石内色）
-        drgMetal = mix(drgMetal, 0.96, drgIsGold);                                              // 24K 黄金真实纯金属度 0.96
-        drgMetal = mix(drgMetal, 0.90, drgIsMagnite);                                           // 赤铁矿金属度 0.90
+        drgMetal = mix(drgMetal, 0.02, drgIsPlat + drgIsDirt + drgIsScorch + drgIsOrg);
+        drgMetal = mix(drgMetal, 0.96, drgIsGold);
+        drgMetal = mix(drgMetal, mix(0.10, 0.82, drgMagStud), drgIsMagnite);
+        drgMetal = mix(drgMetal, 0.24, drgIsNitra);
+        drgMetal = mix(drgMetal, mix(0.05, 0.42, drgOreFacet), drgIsMorkite);
+        drgMetal = mix(drgMetal, 0.12, drgIsRedSugar + drgIsCroppa + drgIsGemWall);
         metalnessFactor = clamp(drgMetal, 0.0, 0.98);
       `;
 
@@ -308,8 +409,8 @@ transformed.z += cos(drgPh * 0.83 + 1.1) * 0.022 * drgHMask;\n`
           ) / eps;
           vec3 gV = mat3(viewMatrix) * gW;
           gV -= normal * dot(gV, normal);
-          float rockAmt = uBiome > 3.5 ? 0.10 : 0.16;
-          float bAmt = mix(mix(rockAmt, 0.13, drgIsOre), 0.075, drgIsMetalOre) * (1.0 - drgSnowMask * 0.55) * drgBumpFade;
+          float rockAmt = uBiome > 3.5 ? 0.08 : 0.13;
+          float bAmt = mix(mix(rockAmt, 0.14, drgIsOre), 0.09, drgIsMetalOre) * (1.0 - drgSnowMask * 0.65) * drgBumpFade;
           normal = normalize(normal - clamp(gV, -2.4, 2.4) * bAmt);
         }
       `;
@@ -318,11 +419,10 @@ transformed.z += cos(drgPh * 0.83 + 1.1) * 0.022 * drgHMask;\n`
         vec3 drgTerrainRad = vec3(0.0);
         #if defined( USE_ENVMAP ) && defined( RE_IndirectSpecular )
           drgTerrainRad = radiance;
-          // 纯金/黑铁拉高环境镜面反射并平衡色温；冰壁与晶矿脉同步增强清晰镜面反光
-          vec3 metalRadBoost = mix(vec3(1.88, 1.44, 0.96), vec3(1.38, 1.44, 1.56), drgIsMagnite);
-          radiance *= mix(vec3(1.0), metalRadBoost, drgIsMetalOre);
+          // 24K 纯金强化纯暖金镜面反射（杜绝晶簇青绿环境光泛绿）；黑青墨晶与坚冰壁同步增强镜面反光
+          radiance *= mix(vec3(1.0), vec3(2.08, 1.44, 0.66), drgIsGold);
           float drgIceWall = step(3.5, uBiome) * (1.0 - drgSnowMask) * drgIsRock;
-          radiance *= mix(1.0, 1.75, max(drgIsOre, drgIceWall));
+          radiance *= mix(1.0, 1.65, max(max(drgIsMorkite, drgIsNitra * 0.7), drgIceWall));
         #endif
       `;
 
@@ -332,31 +432,38 @@ transformed.z += cos(drgPh * 0.83 + 1.1) * 0.022 * drgHMask;\n`
         float drgNdotV = clamp(abs(dot(normal, drgV)), 0.0, 1.0);
         float drgFres = pow(1.0 - drgNdotV, 3.0);
 
-        // 矿物结晶随头灯视角闪烁 + 深层焦散内光 + 纯白玻璃镜面反光（彻底消除肥皂粉白自发光底噪！）
-        float drgPulse = 0.90 + 0.14 * sin(uTime * 2.4 + vWorldPos.x * 0.7 + vWorldPos.z * 0.7);
-        float drgFlatGlowScale = mix(mix(1.0, 0.22, drgIsOre), 0.16, drgIsMetalOre);
-        vec3 drgEmissive = vColor.rgb * vGlow * uGlowScale * drgPulse * drgFlatGlowScale;
-        if (drgIsOre > 0.05) {
-          // 1) 真实切割晶体镜面反光（保留深邃饱和宝石本色，避免过曝发白！）
-          float oreSpecF = 0.12 + 0.88 * drgFres;
-          drgLit += drgTerrainRad * oreSpecF * (0.40 + 0.52 * drgOreFacet) * drgIsOre;
-          // 2) 深层折射焦散核光 + 饱和棱边折光 + 针尖碎钻闪点
-          drgEmissive += vColor.rgb * drgOreInner * clamp(vGlow, 0.15, 1.1) * uGlowScale * 0.56 * drgIsOre;
-          drgEmissive += (vColor.rgb * 0.92 + vec3(0.08)) * pow(1.0 - drgNdotV, 2.7) * (0.18 + 0.22 * clamp(vGlow, 0.0, 1.1)) * drgIsOre;
-          float drgViewTwinkle = pow(max(0.0, drgNoise(vWorldPos * 14.5 + drgV * 2.6 + vec3(0.0, uTime * 0.25, 0.0))), 11.5) * drgIsOre;
-          drgEmissive += (vColor.rgb + 0.52) * drgViewTwinkle * 0.95;
-        }
-        if (drgIsMetalOre > 0.05) {
-          // 真实 24K 金 / 火山黑铁视角镜面闪耀 + 赤铁炙热火山裂纹发光
-          float gHeadSpec = pow(drgNdotV, 48.0) * (0.35 + 0.65 * drgGoldFacet);
-          float gMicroGlint = pow(max(0.0, drgNoise(vWorldPos * 16.0 + drgV * 3.0)), 14.0) * (0.25 + 0.75 * drgNdotV);
-          vec3 mGlintCol = mix(vec3(1.12, 0.72, 0.16), vec3(0.75, 0.82, 0.96), drgIsMagnite);
-          vec3 mRimCol = mix(vec3(0.88, 0.52, 0.09), vec3(0.45, 0.52, 0.66), drgIsMagnite);
-          drgEmissive += mGlintCol * (gHeadSpec * 0.14 + gMicroGlint * 0.58) * drgIsMetalOre;
-          drgEmissive += mRimCol * pow(1.0 - drgNdotV, 4.5) * 0.12 * drgIsMetalOre;
-          if (drgMagCrack > 0.01) {
-            drgEmissive += vec3(1.65, 0.42, 0.05) * drgMagCrack * (0.85 + 0.2 * sin(uTime * 2.6 + vWorldPos.x));
-          }
+        float drgPulse = 0.92 + 0.10 * sin(uTime * 2.4 + vWorldPos.x * 0.7 + vWorldPos.z * 0.7);
+        vec3 drgEmissive = vec3(0.0);
+        if (drgIsGold > 0.5) {
+          // 黄金（Gold vein.jpg）：纯物理金属镜面星点，绝不自发光泛糊！
+          float gHeadSpec = pow(drgNdotV, 42.0) * (0.30 + 0.70 * drgGoldFacet);
+          float gMicroGlint = pow(max(0.0, drgNoise(vWorldPos * 16.0 + drgV * 3.0)), 14.0) * drgGoldFacet;
+          drgEmissive += vec3(1.18, 0.78, 0.16) * (gHeadSpec * 0.16 + gMicroGlint * 0.65);
+        } else if (drgIsNitra > 0.5) {
+          // 硝晶（Nitra.jpg）：深猩红微光 + 锋利三角红鳞细碎高光（绝不发粉！）
+          drgEmissive += vec3(0.62, 0.04, 0.01) * drgOreFacet * uGlowScale * 0.32;
+          drgEmissive += vec3(1.15, 0.42, 0.18) * drgNitraGlint * pow(drgNdotV, 16.0) * 0.55;
+        } else if (drgIsMorkite > 0.5) {
+          // 墨晶（Morkite.jpg）：黑底零发光 + 深墨青方晶清晰暗洞辨识微光与镜面星闪！
+          drgEmissive += vec3(0.03, 0.38, 0.36) * drgOreFacet * uGlowScale * 0.44 * drgPulse;
+          drgEmissive += vec3(0.24, 0.88, 0.84) * drgMorkSpark * (0.20 + 0.50 * pow(drgNdotV, 14.0));
+        } else if (drgIsRedSugar > 0.5) {
+          // 红糖晶（Red Sugar.jpg）：高辨识度炽热朱红-橙红回血结晶发光！
+          vec3 rsCore = mix(vec3(1.05, 0.12, 0.02), vec3(1.65, 0.48, 0.08), drgOreInner);
+          drgEmissive += rsCore * (0.45 + 0.55 * drgOreFacet) * uGlowScale * drgPulse;
+        } else if (drgIsCroppa > 0.5) {
+          // 翠矿（Croppa vein.jpg）：自然克制绿脉微光，保留浓郁翡翠质地
+          drgEmissive += diffuseColor.rgb * 0.08 * uGlowScale;
+        } else if (drgIsMagnite > 0.5) {
+          // 赤铁（Magnite.jpg）：深青八面体晶粒捕捉冷青金属闪光
+          drgEmissive += vec3(0.18, 0.52, 0.46) * drgMagStud * pow(drgNdotV, 18.0) * 0.42;
+        } else if (drgIsGemWall > 0.5) {
+          // 紫珍珠 / 黄玉 / 苦晶 / 耀晶脉岩：仅晶粒点位发光，母岩保持克制
+          drgEmissive += vColor.rgb * vGlow * uGlowScale * drgPulse * (0.14 + 0.86 * drgOreInner);
+        } else if (drgIsOrg > 0.5) {
+          drgEmissive += vec3(0.85, 0.28, 0.04) * drgOrgPustule * 0.65 * drgPulse;
+        } else if (vGlow > 0.01 && drgIsScorch < 0.05) {
+          drgEmissive += vColor.rgb * vGlow * uGlowScale * drgPulse * 0.85;
         }
 
         // 熔火核心：炽热脉动熔岩裂隙（白黄高温中心 -> 橙红边缘，锐利自然）
@@ -365,32 +472,24 @@ transformed.z += cos(drgPh * 0.83 + 1.1) * 0.022 * drgHMask;\n`
           vec3 lavaCol = mix(vec3(1.75, 0.32, 0.02), vec3(2.45, 1.35, 0.24), smoothstep(0.45, 0.92, drgMagmaCrack));
           drgEmissive += lavaCol * drgMagmaCrack * mPulse;
         }
-        // 冰封岩层：冰壁通透镜面反射与青蓝次表面边缘光 + 积雪头灯碎钻微闪
+        // 冰封岩层：冰壁通透镜面反射与钴青次表面边缘光 + 粉雪细微晶钻闪点
         if (uBiome > 3.5) {
           float iceWallM = (1.0 - drgSnowMask) * drgIsRock;
           drgLit += drgTerrainRad * (0.10 + 0.48 * drgFres) * iceWallM * 0.65;
-          drgEmissive += vec3(0.16, 0.58, 0.88) * drgFres * iceWallM * 0.28;
+          drgEmissive += vec3(0.10, 0.48, 0.80) * drgFres * iceWallM * 0.28;
           if (drgSnowMask > 0.25) {
-            float snowGlint = pow(max(0.0, drgNoise(vWorldPos * 16.0 + drgV * 3.0)), 9.0) * drgSnowMask;
-            drgEmissive += vec3(0.80, 0.94, 1.0) * snowGlint * 0.65;
+            float snowGlint = pow(max(0.0, drgNoise(vWorldPos * 16.0 + drgV * 3.0)), 10.0) * drgSnowMask;
+            drgEmissive += vec3(0.85, 0.95, 1.0) * snowGlint * 0.55;
           }
         }
-        // 晶簇洞穴：冷岩切面轮廓光 + 稀疏石英微脉
-        if (uBiome < 0.5) {
-          drgEmissive += uRimColor * drgFres * drgIsRock * 0.10;
-          if (drgCrystalVein > 0.01) {
-            drgEmissive += vec3(0.20, 0.76, 1.15) * drgCrystalVein * 0.48;
-          }
-        }
-
-        // 爆炸焦坑暗红余烬龟裂发光（与焦黑碳壁形成强烈冷暖对比）
+        // 爆炸焦坑暗红余烬龟裂发光
         if (drgScorchEmber > 0.01) {
           float sPulse = 0.78 + 0.28 * sin(uTime * 3.1 + vWorldPos.x * 1.1 + vWorldPos.z * 0.9);
           vec3 emberCol = mix(vec3(1.55, 0.24, 0.02), vec3(2.35, 0.95, 0.14), smoothstep(0.45, 0.92, drgScorchEmber));
           drgEmissive += emberCol * drgScorchEmber * sPulse;
         }
-        // 低多边形棱面微轮廓捕捉（让头灯/照明弹扫过凿刻岩壁时呈现 DRG 标志性硬朗切面光影）
-        drgEmissive += uRimColor * pow(1.0 - drgNdotV, 3.2) * drgIsRock * (0.045 + 0.045 * drgUp);
+        // 克制的低多边形岩壁边缘微轮廓（保持暗部扎实，让矿石与照明弹更抓眼）
+        drgEmissive += uRimColor * pow(1.0 - drgNdotV, 3.4) * drgIsRock * (0.035 + 0.035 * drgUp);
 
         // 3D 声呐扫描波（Tab）
         if (uScanStrength > 0.005) {
@@ -400,12 +499,11 @@ transformed.z += cos(drgPh * 0.83 + 1.1) * 0.022 * drgHMask;\n`
           vec3 gf = abs(fract(vWorldPos * 0.5 - 0.5) - 0.5);
           float grid = 1.0 - smoothstep(0.0, 0.055, min(gf.x, min(gf.y, gf.z)));
           drgEmissive += vec3(0.22, 0.92, 1.05) * (wave * 1.08 + trail * grid * 0.30) * uScanStrength;
-          float drgScanOre = max(drgIsOre, drgIsMetalOre);
-          if (drgScanOre > 0.2 && sd < uScanRadius) drgEmissive += vColor.rgb * 0.62 * uScanStrength * drgScanOre;
+          if (drgOreBand > 0.5 && sd < uScanRadius) drgEmissive += vColor.rgb * 0.65 * uScanStrength;
         }
 
         float drgPeak = max(drgLit.r, max(drgLit.g, drgLit.b));
-        float drgSpecKeep = max(drgIsMetalOre, drgIsOre * 0.85);
+        float drgSpecKeep = max(drgIsGold, drgOreBand * 0.85);
         float drgCompThresh = mix(0.84, 1.24, drgSpecKeep);
         float drgOver = max(0.0, drgPeak - drgCompThresh);
         drgLit *= 1.0 / (1.0 + drgOver * mix(0.72, 0.40, drgSpecKeep));
@@ -1701,12 +1799,11 @@ export class World {
     const m01 = [0, 0, 0], m12 = [0, 0, 0], m20 = [0, 0, 0];
     const m01u = [0, 0, 0], m12u = [0, 0, 0], m20u = [0, 0, 0];
     const SPLIT2 = 0.36; // 边长 > 0.60m 时对称细分 + 平滑淡入置换，数学上 100% 消除跨体素 T 型裂缝
-    const ORE_STEP = 0.16; // 所有矿脉/金属体素相对周边岩面沿外法线实心抬升 16cm，形成零糊边、水密闭合的 3D 阶梯浮雕边！
+    const ORE_STEP = 0.15; // 矿壳型矿脉沿外法线实心抬升 15cm 形成水密闭合 3D 立体阶梯矿壳！
     const matKey = (m) => (m === MAT.SCORCH ? MAT.ROCK : m);
     const isRaisedOre = (m) =>
       m === MAT.GOLD || m === MAT.NITRA || m === MAT.MORKITE || m === MAT.REDSUGAR ||
-      m === MAT.CROPPA || m === MAT.MAGNITE || m === MAT.ENOR || m === MAT.JADIZ ||
-      m === MAT.BITTER || m === MAT.AQUARQ || m === MAT.AQUARQ_ROCK;
+      m === MAT.CROPPA || m === MAT.MAGNITE;
     const seamMul = (m) => (m === MAT.ROCK || m === MAT.HARD || m === MAT.SCORCH ? 0.54 : 0.78);
     const liftPoint = (x, y, z, out) => {
       const h = 0.45;
@@ -1873,9 +1970,19 @@ export class World {
             ec[e * 3 + 1] = g * ao;
             ec[e * 3 + 2] = bl * ao;
             eg[e] = info.glow;
-            em[e] = m === MAT.SCORCH
-              ? 0xffff
-              : (m === MAT.PLATFORM || m === MAT.DIRT ? 0xff00 : 0) | (m === MAT.GOLD || m === MAT.MAGNITE ? 0x00ff : 0);
+            em[e] =
+              m === MAT.SCORCH ? 0xffff :
+              m === MAT.DIRT ? 0xff00 :
+              m === MAT.PLATFORM ? 0xff20 :
+              m === MAT.ORGANIC ? 0xff50 :
+              m === MAT.GOLD ? 0x0024 :
+              m === MAT.NITRA ? 0x0048 :
+              m === MAT.MORKITE ? 0x006c :
+              m === MAT.REDSUGAR ? 0x0090 :
+              m === MAT.CROPPA ? 0x00b4 :
+              m === MAT.MAGNITE ? 0x00d8 :
+              (m === MAT.ENOR || m === MAT.JADIZ || m === MAT.BITTER || m === MAT.AQUARQ_ROCK || m === MAT.AQUARQ || m === MAT.EGG || m === MAT.COCOON) ? 0x00fc :
+              0x0000;
           }
           const ti = ci << 4;
           for (let q = 0; triTable[ti + q] !== -1; q += 3) {

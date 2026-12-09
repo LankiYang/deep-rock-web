@@ -1302,17 +1302,17 @@ export function generateWorld(world, seed, opts = {}) {
     return null;
   }
 
-  // 各矿种专属 3D 浮雕凸起形态（对照深岩银河原版：金属与矿石绝非贴在岩壁同一平面，而是显著向外凸出成厚重阶梯矿架 / 晶棱 / 螺栓柱！）
+  // 各矿种专属 3D 浮雕凸起形态（1:1 对照原版每一种矿脉的真实形态与尺度！）
   const VEIN_PROFILE = {
-    [MAT.GOLD]:     { su: 1.50, sv: 0.90, depthIn: 0.65, out: 0.88, freq: 0.72, outcrops: 11, os: [0.78, 1.18], gap: 0.60 },
-    [MAT.NITRA]:    { su: 1.62, sv: 0.74, depthIn: 0.64, out: 1.08, freq: 0.84, outcrops: 12, os: [0.92, 1.42], gap: 0.56 },
-    [MAT.MORKITE]:  { su: 1.00, sv: 1.50, depthIn: 0.66, out: 0.82, freq: 0.88, outcrops: 11, os: [0.86, 1.32], gap: 0.56 },
-    [MAT.REDSUGAR]: { su: 0.74, sv: 0.78, depthIn: 0.52, out: 1.38, freq: 1.02, outcrops: 7,  os: [0.96, 1.42], gap: 0.66 },
-    [MAT.CROPPA]:   { su: 1.12, sv: 1.04, depthIn: 0.65, out: 0.98, freq: 0.92, outcrops: 10, os: [0.90, 1.38], gap: 0.60 },
-    [MAT.MAGNITE]:  { su: 0.92, sv: 1.16, depthIn: 0.65, out: 1.12, freq: 1.05, outcrops: 10, os: [0.94, 1.44], gap: 0.60 },
-    [MAT.ENOR]:     { su: 1.06, sv: 1.06, depthIn: 0.78, out: 0.86, freq: 0.90, outcrops: 8,  os: [0.84, 1.28], gap: 0.62 },
-    [MAT.JADIZ]:    { su: 1.06, sv: 1.06, depthIn: 0.78, out: 0.88, freq: 0.95, outcrops: 8,  os: [0.84, 1.28], gap: 0.62 },
-    [MAT.BITTER]:   { su: 1.02, sv: 1.02, depthIn: 0.78, out: 0.92, freq: 0.96, outcrops: 8,  os: [0.86, 1.32], gap: 0.62 },
+    [MAT.GOLD]:     { su: 1.56, sv: 0.72, depthIn: 0.62, out: 0.74, freq: 0.76, outcrops: 15, os: [0.84, 1.18], gap: 0.48 },
+    [MAT.NITRA]:    { su: 1.66, sv: 0.68, depthIn: 0.62, out: 0.96, freq: 0.84, outcrops: 18, os: [0.94, 1.34], gap: 0.44 },
+    [MAT.MORKITE]:  { su: 1.54, sv: 0.68, depthIn: 0.62, out: 0.72, freq: 0.86, outcrops: 16, os: [0.88, 1.22], gap: 0.46 },
+    [MAT.REDSUGAR]: { su: 0.68, sv: 0.82, depthIn: 0.50, out: 1.24, freq: 1.02, outcrops: 6,  os: [0.92, 1.32], gap: 0.60 },
+    [MAT.CROPPA]:   { su: 1.38, sv: 0.74, depthIn: 0.62, out: 0.90, freq: 0.92, outcrops: 11, os: [0.88, 1.26], gap: 0.56 },
+    [MAT.MAGNITE]:  { su: 0.74, sv: 1.34, depthIn: 0.62, out: 1.06, freq: 1.05, outcrops: 9,  os: [0.94, 1.34], gap: 0.62 },
+    [MAT.ENOR]:     { su: 1.08, sv: 1.08, depthIn: 0.74, out: 0.42, freq: 0.90, outcrops: 9,  os: [0.86, 1.22], gap: 0.58 },
+    [MAT.JADIZ]:    { su: 1.08, sv: 1.08, depthIn: 0.74, out: 0.42, freq: 0.95, outcrops: 9,  os: [0.86, 1.22], gap: 0.58 },
+    [MAT.BITTER]:   { su: 1.04, sv: 1.04, depthIn: 0.74, out: 0.44, freq: 0.96, outcrops: 9,  os: [0.88, 1.24], gap: 0.58 },
   };
   const oreOutcrops = [];
 
@@ -1578,6 +1578,25 @@ export function generateWorld(world, seed, opts = {}) {
     addVeinsFromPool(MAT.BITTER, safeRooms, 1, 1.35, 3, 0.2);
   }
 
+  for (const dp of dirtPlugs) {
+    // 为每一处压实土堵口双面镶嵌原版标志性 3D 凸出深褐碎石砾与浅色卵石（挖穿压实土瞬间同步碎裂！）
+    let added = 0;
+    for (let oi = 0; oi < 54 && added < 14; oi++) {
+      const a1 = rng.range(0, Math.PI * 2), a2 = rng.range(-0.72, 0.72);
+      const dx = Math.cos(a1) * Math.cos(a2), dy = Math.sin(a2), dz = Math.sin(a1) * Math.cos(a2);
+      const sx = dp.x + dx * (dp.r + 1.8), sy = dp.y + dy * (dp.r + 1.2), sz = dp.z + dz * (dp.r + 1.8);
+      const rh = world.raycast(sx, sy, sz, -dx, -dy, -dz, dp.r + 2.4);
+      if (!rh.hit || rh.mat !== MAT.DIRT) continue;
+      oreOutcrops.push({
+        x: rh.x - rh.nx * 0.05, y: rh.y - rh.ny * 0.05, z: rh.z - rh.nz * 0.05,
+        ax: rh.x - rh.nx * 0.40, ay: rh.y - rh.ny * 0.40, az: rh.z - rh.nz * 0.40,
+        nx: rh.nx, ny: rh.ny, nz: rh.nz,
+        mat: MAT.DIRT, s: rng.range(0.82, 1.28), rot: rng.range(0, Math.PI * 2),
+      });
+      added++;
+    }
+  }
+
   // =========================================================================
   // 任务目标（100% 数量与可达性保底）
   // =========================================================================
@@ -1618,6 +1637,23 @@ export function generateWorld(world, seed, opts = {}) {
       }
     }
     objectives.push({ type, x: cx, y: cy, z: cz, sx: s.x, sy: s.y, sz: s.z, nx: s.nx, ny: s.ny, nz: s.nz, done: false, id: objectives.length });
+    // 为耀晶脉岩 / 异虫卵有机质表面补充原版标志性 3D 凸出晶粒 / 肉质触须（挖开即碎！）
+    const outMat = shellMat === MAT.AQUARQ_ROCK ? MAT.AQUARQ_ROCK : shellMat === MAT.ORGANIC ? MAT.ORGANIC : null;
+    if (outMat !== null) {
+      for (let oi = 0; oi < 14; oi++) {
+        const a1 = rng.range(0, Math.PI * 2), a2 = rng.range(-0.9, 0.9);
+        const dx = Math.cos(a1) * Math.cos(a2), dy = Math.sin(a2), dz = Math.sin(a1) * Math.cos(a2);
+        const px = s.x + dx * 2.1, py = s.y + dy * 1.8, pz = s.z + dz * 2.1;
+        const rh = world.raycast(px + s.nx * 2.0, py + s.ny * 2.0, pz + s.nz * 2.0, -s.nx, -s.ny, -s.nz, 3.6);
+        if (!rh.hit || rh.mat !== shellMat) continue;
+        oreOutcrops.push({
+          x: rh.x - rh.nx * 0.04, y: rh.y - rh.ny * 0.04, z: rh.z - rh.nz * 0.04,
+          ax: rh.x - rh.nx * 0.42, ay: rh.y - rh.ny * 0.42, az: rh.z - rh.nz * 0.42,
+          nx: rh.nx, ny: rh.ny, nz: rh.nz,
+          mat: outMat, s: rng.range(0.85, 1.25), rot: rng.range(0, Math.PI * 2),
+        });
+      }
+    }
   };
 
   const embedCrystalOrEgg = (type, n, coreMat, shellMat) => {
